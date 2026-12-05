@@ -1,0 +1,94 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  direction: rtl;
+  color-scheme: light;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background:
+    radial-gradient(circle at top right, rgba(14, 165, 233, 0.12), transparent 32rem),
+    radial-gradient(circle at bottom left, rgba(16, 185, 129, 0.10), transparent 28rem),
+    #eef5f8;
+  color: #0f172a;
+  font-family: "Cairo", "Tajawal", "Segoe UI", Tahoma, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+::selection {
+  background: #bae6fd;
+  color: #0f172a;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@layer components {
+  .input {
+    @apply w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base font-bold text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100 disabled:bg-slate-100 disabled:text-slate-400;
+  }
+
+  .field {
+    @apply grid gap-2 text-base font-black text-slate-800;
+  }
+
+  .btn-primary {
+    @apply rounded-2xl bg-gradient-to-l from-sky-600 to-cyan-600 px-5 py-3 text-base font-black text-white shadow-md shadow-sky-900/10 transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-secondary {
+    @apply rounded-2xl border border-slate-300 bg-white px-5 py-3 text-base font-black text-slate-700 shadow-sm transition hover:-translate-y-0.5 hover:border-sky-300 hover:bg-sky-50;
+  }
+
+  .medical-panel {
+    @apply rounded-[1.35rem] border border-white/80 bg-white/90 p-5 shadow-[0_18px_55px_rgba(15,23,42,0.08)] backdrop-blur;
+  }
+
+  .medical-table {
+    @apply w-full text-base font-medium;
+  }
+
+  .medical-table thead tr {
+    @apply bg-slate-100 text-right text-sm font-black text-slate-900;
+  }
+
+  .medical-table th {
+    @apply whitespace-nowrap px-4 py-3.5;
+  }
+
+  .medical-table td {
+    @apply border-t border-slate-100 px-4 py-3.5 align-middle text-slate-800 font-bold text-sm;
+  }
+
+  .medical-table tbody tr {
+    @apply transition hover:bg-sky-50/70;
+  }
+}

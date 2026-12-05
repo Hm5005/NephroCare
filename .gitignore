@@ -1,0 +1,31 @@
+# ---------- Patient data and databases: never in Git ----------
+# Database files, backups and exports
+DM/
+*.mdf
+*.ldf
+*.bak
+*.bacpac
+# Archived patient documents, photos and scans
+Archive/
+ArcFiles/
+
+# ---------- Secrets: per installation, never in Git ----------
+appsettings.Local.json
+*.pfx
+*.key
+.env
+.env.*
+
+# ---------- Build output and tools ----------
+**/bin/
+**/obj/
+**/node_modules/
+**/dist/
+Code/artifacts/
+*.log
+*.tsbuildinfo
+.vs/
+.vscode/
+*.user
+*.suo
+.claude/settings.local.json
