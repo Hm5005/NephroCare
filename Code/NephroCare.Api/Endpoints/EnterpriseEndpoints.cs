@@ -2305,7 +2305,7 @@ ORDER BY a.CreatedAt DESC;", ("@From", fromDate), ("@To", toDate), ("@User", Cle
 
     // Pre/post urea pairs (same session, or same order) with URR and Kt/V. Used by the adequacy and quality reports.
     // Session length defaults to 4 hours when start/end times are missing or implausible.
-    private const string UreaPairsCte = @"
+    internal const string UreaPairsCte = @"
 WITH urea AS (
     SELECT r.LabResultID, r.PatientID, r.DialysisSessionID, r.LabOrderID, r.ResultDate, r.NumericValue, lt.TestCode
     FROM lab.LabResults r

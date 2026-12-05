@@ -5,6 +5,7 @@ import { api } from '../lib/api'
 import { rowText } from '../lib/shared'
 import type { AuthState, DoctorClinicalDashboard, DoctorInboxData, DoctorLookups, DoctorWorkspace } from '../types'
 import { askConfirm } from '../lib/dialogs'
+import { PatientTrendsPanel } from '../components/PatientTrendsPanel'
 
 // "Awaiting your decision": the doctor's to-do list for today, each item one click away from done.
 function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: AuthState; onSessionEdit: (id: number) => void; onLabEdit: (id: number) => void; onChanged?: () => void }) {
@@ -120,7 +121,7 @@ export function DoctorClinicalWorkspacePage({
   const [message, setMessage] = useState('')
   const [patientScope, setPatientScope] = useState<'today' | 'all'>('today')
   const [patientSearch, setPatientSearch] = useState('')
-  const [patientTab, setPatientTab] = useState<'session' | 'labs' | 'plan' | 'monthly' | 'timeline'>('session')
+  const [patientTab, setPatientTab] = useState<'session' | 'labs' | 'trends' | 'plan' | 'monthly' | 'timeline'>('session')
 
   useEffect(() => {
     api<DoctorWorkspace>('/api/doctor/workspace', {}, auth.token).then(setData).catch((err) => setError(err.message))
@@ -210,6 +211,7 @@ export function DoctorClinicalWorkspacePage({
   const patientTabs: Array<[typeof patientTab, string]> = [
     ['session', 'الجلسة الحالية'],
     ['labs', 'التحاليل'],
+    ['trends', 'المنحنيات'],
     ['plan', 'الوصفة والخطة'],
     ['monthly', 'المتابعة الشهرية'],
     ['timeline', 'السجل الزمني'],
@@ -288,6 +290,7 @@ export function DoctorClinicalWorkspacePage({
                 </div>
               )}
               {patientTab === 'labs' && <DoctorLabsPanel labs={clinical.latestLabs} />}
+              {patientTab === 'trends' && <PatientTrendsPanel patientId={clinical.patient.patientId} token={auth.token} />}
               {patientTab === 'plan' && <DoctorPrescriptionPanel prescription={clinical.prescription} session={clinical.currentSession} />}
               {patientTab === 'monthly' && <DoctorMonthlyEvaluationPanel evaluation={clinical.monthlyEvaluation} analytics={clinical.analytics} />}
               {patientTab === 'timeline' && <DoctorTimelinePanel items={clinical.timeline} />}

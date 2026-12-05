@@ -16,6 +16,7 @@ public static class DoctorEndpoints
         group.MapGet("/inbox", GetInboxAsync);
         group.MapGet("/lookups", GetLookupsAsync);
         group.MapGet("/patients/{patientId:int}/clinical-dashboard", GetClinicalDashboardAsync);
+        group.MapGet("/patients/{patientId:int}/trends", GetTrendsAsync);
         group.MapPost("/sessions/{sessionId:long}/actions", CreateDoctorActionAsync);
 
         return app;
@@ -166,6 +167,132 @@ ORDER BY COALESCE(lo.ResultedAt, lo.OrderedAt) DESC;");
                 timeline,
                 alerts,
                 analytics)
+        });
+    }
+
+    // Lab tests shown first in the trends tab: the ones a dialysis doctor follows monthly.
+    private static readonly string[] KeyTrendTests =
+    [
+        "HB", "PHOSPHORUS", "CALCIUM", "POTASSIUM", "ALBUMIN", "PTH", "FERRITIN", "TSAT",
+        "BLOOD_UREA", "S_CREATININE", "SODIUM", "BICARBONATE", "MAGNESIUM", "HEMATOCRIT", "CRP"
+    ];
+
+    // Values over time for one patient: numeric lab results, weight / blood pressure / UF per session, URR and Kt/V.
+    private static async Task<IResult> GetTrendsAsync(HttpContext ctx, Db db, int patientId, int? months)
+    {
+        if (!ctx.User.HasPermission("DOCTOR.WORKSPACE") && !ctx.User.HasPermission("DASHBOARD.VIEW"))
+            return PermissionExtensions.ForbiddenArabic();
+
+        var staffId = GetStaffId(ctx);
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync();
+        if (!CanViewAllPatients(ctx) && !await DoctorCanAccessPatientAsync(conn, staffId, patientId))
+            return PermissionExtensions.ForbiddenArabic();
+
+        static decimal? Num(object? value) => value is null ? null : Convert.ToDecimal(value);
+        static int KeyRank(string code) { var i = Array.IndexOf(KeyTrendTests, code); return i >= 0 ? i : KeyTrendTests.Length; }
+        var span = Math.Clamp(months ?? 12, 1, 60);
+        var from = DateTime.Today.AddMonths(-span);
+
+        var labRows = await ReadRowsAsync(conn, @"
+SELECT lt.TestCode, lt.TestNameAr, u.UnitCode, lt.NormalLow, lt.NormalHigh, lt.CriticalLow, lt.CriticalHigh,
+       CONVERT(NVARCHAR(10), r.ResultDate, 120) AS ResultDate, r.NumericValue, r.IsCritical, r.IsAbnormal
+FROM lab.LabResults r
+INNER JOIN ref.LabTests lt ON lt.LabTestID = r.LabTestID
+LEFT JOIN ref.UnitsOfMeasure u ON u.UnitID = lt.UnitID
+WHERE r.PatientID = @PatientID
+  AND r.NumericValue IS NOT NULL
+  AND r.ResultDate >= @From
+  AND ISNULL(r.ResultStatus, N'') NOT IN (N'CANCELLED', N'REJECTED')
+ORDER BY lt.TestCode, r.ResultDate, r.LabResultID;", ("@PatientID", patientId), ("@From", from));
+
+        var labs = labRows
+            .GroupBy(r => (string)r["TestCode"]!)
+            .Select(g =>
+            {
+                var first = g.First();
+                return new
+                {
+                    testCode = g.Key,
+                    testNameAr = (string?)first["TestNameAr"],
+                    unit = (string?)first["UnitCode"],
+                    normalLow = Num(first["NormalLow"]),
+                    normalHigh = Num(first["NormalHigh"]),
+                    criticalLow = Num(first["CriticalLow"]),
+                    criticalHigh = Num(first["CriticalHigh"]),
+                    points = g.Select(r => new
+                    {
+                        date = (string)r["ResultDate"]!,
+                        value = Convert.ToDecimal(r["NumericValue"]),
+                        isCritical = r["IsCritical"] is true,
+                        isAbnormal = r["IsAbnormal"] is true
+                    }).ToList()
+                };
+            })
+            .OrderBy(t => KeyRank(t.testCode))
+            .ThenByDescending(t => t.points.Count)
+            .ThenBy(t => t.testNameAr)
+            .ToList();
+
+        // The session file records weight and blood pressure as readings: the first reading is "before",
+        // the last one "after" (the session's own columns win when they are filled).
+        var sessionRows = await ReadRowsAsync(conn, @"
+SELECT CONVERT(NVARCHAR(10), ds.SessionDate, 120) AS SessionDate, ds.SessionNo,
+       COALESCE(ds.PreWeight_Kg, fw.BodyWeight_Kg) AS PreWeight,
+       COALESCE(ds.PostWeight_Kg, CASE WHEN lw.SessionReadingID <> fw.SessionReadingID THEN lw.BodyWeight_Kg END) AS PostWeight,
+       COALESCE(ds.StartSystolicBP, fb.SystolicBP) AS PreSys, COALESCE(ds.StartDiastolicBP, fb.DiastolicBP) AS PreDia,
+       COALESCE(ds.EndSystolicBP, CASE WHEN lb.SessionReadingID <> fb.SessionReadingID THEN lb.SystolicBP END) AS PostSys,
+       COALESCE(ds.EndDiastolicBP, CASE WHEN lb.SessionReadingID <> fb.SessionReadingID THEN lb.DiastolicBP END) AS PostDia,
+       ds.CalculatedUF_L AS Uf
+FROM dialysis.DialysisSessions ds
+INNER JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID = ds.SessionStatusID
+OUTER APPLY (SELECT TOP 1 r.SessionReadingID, r.BodyWeight_Kg FROM dialysis.SessionReadings r
+             WHERE r.DialysisSessionID = ds.DialysisSessionID AND r.BodyWeight_Kg > 0 ORDER BY r.ReadingTime, r.SessionReadingID) fw
+OUTER APPLY (SELECT TOP 1 r.SessionReadingID, r.BodyWeight_Kg FROM dialysis.SessionReadings r
+             WHERE r.DialysisSessionID = ds.DialysisSessionID AND r.BodyWeight_Kg > 0 ORDER BY r.ReadingTime DESC, r.SessionReadingID DESC) lw
+OUTER APPLY (SELECT TOP 1 r.SessionReadingID, r.SystolicBP, r.DiastolicBP FROM dialysis.SessionReadings r
+             WHERE r.DialysisSessionID = ds.DialysisSessionID AND r.SystolicBP > 0 ORDER BY r.ReadingTime, r.SessionReadingID) fb
+OUTER APPLY (SELECT TOP 1 r.SessionReadingID, r.SystolicBP, r.DiastolicBP FROM dialysis.SessionReadings r
+             WHERE r.DialysisSessionID = ds.DialysisSessionID AND r.SystolicBP > 0 ORDER BY r.ReadingTime DESC, r.SessionReadingID DESC) lb
+WHERE ds.PatientID = @PatientID
+  AND ds.SessionDate >= @From
+  AND st.StatusCode NOT IN (N'PLANNED', N'CANCELLED', N'ABSENT')
+ORDER BY ds.SessionDate, ds.ActualStartTime, ds.DialysisSessionID;", ("@PatientID", patientId), ("@From", from));
+
+        var sessions = sessionRows.Select(r => new
+        {
+            date = (string)r["SessionDate"]!,
+            sessionNo = (string?)r["SessionNo"],
+            preWeight = Num(r["PreWeight"]),
+            postWeight = Num(r["PostWeight"]),
+            preSys = Num(r["PreSys"]),
+            preDia = Num(r["PreDia"]),
+            postSys = Num(r["PostSys"]),
+            postDia = Num(r["PostDia"]),
+            uf = Num(r["Uf"])
+        }).ToList();
+
+        var adequacyRows = await ReadRowsAsync(conn, EnterpriseEndpoints.UreaPairsCte + @"
+SELECT CONVERT(NVARCHAR(10), ResultDate, 120) AS ResultDate, Urr, KtV
+FROM pairs
+WHERE PatientID = @PatientID AND ResultDate >= @From
+ORDER BY ResultDate;", ("@PatientID", patientId), ("@From", from));
+        var adequacy = adequacyRows.Select(r => new
+        {
+            date = (string)r["ResultDate"]!,
+            urr = Num(r["Urr"]) is decimal urr ? Math.Round(urr, 1) : (decimal?)null,
+            ktV = Num(r["KtV"]) is decimal ktv ? Math.Round(ktv, 2) : (decimal?)null
+        }).ToList();
+
+        var dryWeight = await ScalarAsync<decimal?>(conn, null, @"
+SELECT TOP 1 DryWeight_Kg FROM dialysis.DialysisPrescriptions
+WHERE PatientID = @PatientID AND IsActive = 1 AND DryWeight_Kg > 0
+ORDER BY EffectiveFrom DESC, DialysisPrescriptionID DESC;", ("@PatientID", patientId));
+
+        return Results.Ok(new
+        {
+            success = true,
+            data = new { months = span, from = from.ToString("yyyy-MM-dd"), dryWeight, labs, sessions, adequacy }
         });
     }
 
