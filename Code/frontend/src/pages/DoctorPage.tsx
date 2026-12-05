@@ -117,6 +117,9 @@ export function DoctorClinicalWorkspacePage({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [patientScope, setPatientScope] = useState<'today' | 'all'>('today')
+  const [patientSearch, setPatientSearch] = useState('')
+  const [patientTab, setPatientTab] = useState<'session' | 'labs' | 'plan' | 'monthly' | 'timeline'>('session')
 
   useEffect(() => {
     api<DoctorWorkspace>('/api/doctor/workspace', {}, auth.token).then(setData).catch((err) => setError(err.message))
@@ -124,7 +127,11 @@ export function DoctorClinicalWorkspacePage({
   }, [auth.token])
 
   useEffect(() => {
-    if (!selectedPatientId && data?.patients?.[0]) setSelectedPatientId(data.patients[0].patientId)
+    // Start on a patient from today's list when there is one.
+    if (!selectedPatientId && data?.patients?.length) {
+      const today = data.todaySessions?.[0]?.patientId
+      setSelectedPatientId(today ?? data.patients[0].patientId)
+    }
   }, [data, selectedPatientId])
 
   useEffect(() => {
@@ -193,92 +200,96 @@ export function DoctorClinicalWorkspacePage({
       setError(err instanceof Error ? err.message : 'تعذر اعتماد الجلسة')
     }
   }
+  // Patients shown in the side list: today's patients by default (what the doctor works on), all on request.
+  const todayPatientIds = new Set((data?.todaySessions ?? []).map((session) => session.patientId))
+  const term = patientSearch.trim().toLowerCase()
+  const listedPatients = (data?.patients ?? [])
+    .filter((patient) => patientScope === 'all' || todayPatientIds.has(patient.patientId))
+    .filter((patient) => !term || `${patient.fullNameAr} ${patient.medicalRecordNo}`.toLowerCase().includes(term))
+  const patientTabs: Array<[typeof patientTab, string]> = [
+    ['session', 'الجلسة الحالية'],
+    ['labs', 'التحاليل'],
+    ['plan', 'الوصفة والخطة'],
+    ['monthly', 'المتابعة الشهرية'],
+    ['timeline', 'السجل الزمني'],
+  ]
+
   return (
-    <div className="grid gap-5">
-      <OverdueOpenSessionsPanel auth={auth} onSessionEdit={onSessionEdit} />
+    <div className="grid gap-4">
+      {/* 1. What needs the doctor now */}
       <DoctorInbox auth={auth} onSessionEdit={onSessionEdit} onLabEdit={(id) => onLabEdit(id)} onChanged={() => { reloadClinical().catch(() => undefined) }} />
-      <section className="overflow-hidden rounded-[28px] border border-sky-100 bg-white/85 shadow-sm backdrop-blur">
-        <div className="flex flex-col gap-4 bg-gradient-to-l from-sky-800 via-cyan-700 to-emerald-600 p-5 text-white xl:flex-row xl:items-center xl:justify-between">
-          <div>
-            <p className="text-xs font-black text-cyan-100">Doctor Clinical Dashboard</p>
-            <h2 className="mt-1 text-2xl font-black">مساحة الطبيب السريرية</h2>
-            <p className="mt-2 max-w-3xl text-sm text-cyan-50">متابعة المرضى والجلسات المباشرة والقراءات والتحاليل والتنبيهات داخل لوحة واحدة.</p>
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-            <DoctorHeroMetric label="مرضاي" value={summary?.assignedPatients ?? 0} />
-            <DoctorHeroMetric label="جلسات اليوم" value={summary?.todaySessions ?? 0} />
-            <DoctorHeroMetric label="تحاليل معلقة" value={summary?.pendingLabOrders ?? 0} />
-            <DoctorHeroMetric label="حرجة" value={summary?.criticalLabResults ?? 0} danger />
-            <DoctorHeroMetric label="متغيبون" value={summary?.absentPatients ?? 0} warn />
-          </div>
-        </div>
-      </section>
+      <OverdueOpenSessionsPanel auth={auth} onSessionEdit={onSessionEdit} />
 
-      <div className="grid gap-5 xl:grid-cols-[320px_1fr]">
-        <aside className="grid h-fit gap-5">
-          <Panel>
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-lg font-black">مرضى الطبيب</h3>
-              <span className="rounded-full bg-sky-50 px-3 py-1 text-xs font-black text-sky-700">Doctor-Based</span>
-            </div>
-            <div className="max-h-[560px] space-y-3 overflow-y-auto pr-1">
-              {(data?.patients ?? []).map((patient) => (
-                <button
-                  key={patient.patientId}
-                  onClick={() => setSelectedPatientId(patient.patientId)}
-                  className={`w-full rounded-2xl border p-4 text-right transition ${selectedPatientId === patient.patientId ? 'border-sky-300 bg-sky-50 shadow-sm' : 'border-slate-200 bg-white hover:border-sky-200 hover:bg-slate-50'}`}
-                >
-                  <b className="block text-sm">{patient.fullNameAr}</b>
-                  <span className="mt-1 block text-xs font-bold text-slate-500">#{patient.medicalRecordNo} - {patient.patientStatusNameAr}</span>
-                  <span className="mt-2 block text-xs text-slate-500">{patient.mobileNo || '-'}</span>
-                </button>
-              ))}
-              {!data?.patients.length && <p className="rounded-2xl bg-slate-50 p-5 text-center text-sm text-slate-500">لا توجد ملفات مرتبطة بالطبيب حتى الآن.</p>}
-            </div>
-          </Panel>
+      {/* 2. One slim line of counters instead of the large banner */}
+      <div className="flex flex-wrap gap-2 text-sm font-bold">
+        <span className="rounded-full bg-white px-3 py-1.5 text-slate-700 shadow-sm">مرضاي: <b>{summary?.assignedPatients ?? 0}</b></span>
+        <span className="rounded-full bg-white px-3 py-1.5 text-slate-700 shadow-sm">جلسات اليوم: <b>{summary?.todaySessions ?? 0}</b></span>
+        <span className="rounded-full bg-white px-3 py-1.5 text-slate-700 shadow-sm">تحاليل معلقة: <b>{summary?.pendingLabOrders ?? 0}</b></span>
+        {(summary?.criticalLabResults ?? 0) > 0 && <span className="rounded-full bg-rose-100 px-3 py-1.5 text-rose-800">نتائج حرجة: <b>{summary?.criticalLabResults}</b></span>}
+        {(summary?.absentPatients ?? 0) > 0 && <span className="rounded-full bg-amber-100 px-3 py-1.5 text-amber-800">غياب آخر 30 يومًا: <b>{summary?.absentPatients}</b></span>}
+      </div>
 
-          <Panel>
-            <h3 className="mb-3 text-lg font-black">جلسات اليوم</h3>
-            <div className="grid gap-2">
-              {(data?.todaySessions ?? []).slice(0, 6).map((session) => (
-                <button key={session.dialysisSessionId} onClick={() => { setSelectedPatientId(session.patientId); onSessionEdit(session.dialysisSessionId) }} className="rounded-2xl border border-emerald-100 bg-emerald-50 p-3 text-right text-sm">
-                  <b>{session.patientName}</b>
-                  <span className="block text-xs text-emerald-700">{session.sessionNo} - {session.plannedStartTime || session.sessionDate}</span>
-                </button>
-              ))}
-              {!data?.todaySessions.length && <p className="text-sm text-slate-500">لا توجد جلسات اليوم.</p>}
-            </div>
-          </Panel>
+      <div className="grid gap-4 xl:grid-cols-[280px_1fr]">
+        {/* 3. Compact patient list with search and a today/all switch */}
+        <aside className="h-fit rounded-[1.35rem] bg-white p-3 shadow-sm">
+          <div className="mb-2 flex gap-1 rounded-xl bg-slate-100 p-1 text-xs font-black">
+            <button type="button" onClick={() => setPatientScope('today')} className={`flex-1 rounded-lg py-1.5 ${patientScope === 'today' ? 'bg-white text-sky-700 shadow' : 'text-slate-600'}`}>مرضى اليوم ({todayPatientIds.size})</button>
+            <button type="button" onClick={() => setPatientScope('all')} className={`flex-1 rounded-lg py-1.5 ${patientScope === 'all' ? 'bg-white text-sky-700 shadow' : 'text-slate-600'}`}>كل مرضاي</button>
+          </div>
+          <input className="input mb-2" value={patientSearch} onChange={(event) => setPatientSearch(event.target.value)} placeholder="بحث بالاسم أو رقم الملف" />
+          <div className="max-h-[520px] overflow-y-auto">
+            {listedPatients.map((patient) => (
+              <button
+                key={patient.patientId}
+                type="button"
+                onClick={() => { setSelectedPatientId(patient.patientId); setPatientTab('session') }}
+                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-right text-sm ${selectedPatientId === patient.patientId ? 'bg-sky-50 font-black text-sky-800' : 'hover:bg-slate-50'}`}
+              >
+                <span className="truncate">{patient.fullNameAr}</span>
+                <small className="shrink-0 text-xs text-slate-400">{patient.medicalRecordNo}</small>
+              </button>
+            ))}
+            {!listedPatients.length && (
+              <p className="rounded-xl bg-slate-50 p-4 text-center text-xs font-bold text-slate-500">
+                {patientScope === 'today' && !term ? <>لا يوجد مرضى لك اليوم. <button type="button" className="text-sky-700 underline" onClick={() => setPatientScope('all')}>عرض كل مرضاي</button></> : 'لا توجد نتائج'}
+              </p>
+            )}
+          </div>
         </aside>
 
-        <main className="grid gap-5">
+        {/* 4. The selected patient: short header, then one tab at a time */}
+        <main className="grid h-fit gap-4">
           {message && <div className="rounded-2xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">{message}</div>}
           {loading && <Panel><p className="text-sm font-bold text-sky-700">جاري تحميل الملف السريري...</p></Panel>}
+          {!clinical && !loading && <Panel><p className="text-center text-sm font-bold text-slate-500">اختر مريضًا من القائمة لعرض ملفه.</p></Panel>}
           {clinical && (
             <>
               <DoctorPatientHeader data={clinical} onTimeline={() => onPatientTimeline(clinical.patient.patientId)} />
-              <div className="grid gap-5 2xl:grid-cols-[1.15fr_.85fr]">
-                <DoctorCurrentSessionPanel data={clinical} onSessionEdit={onSessionEdit} />
-                <DoctorAlertsAndActions
-                  data={clinical}
-                  lookups={lookups}
-                  onLabEdit={onLabEdit}
-                  onTimeline={() => onPatientTimeline(clinical.patient.patientId)}
-                  onApproveSession={approveCurrentSession}
-                  onSaveAction={saveDoctorAction}
-                  onIssueMedication={issueMedicationFromDoctor}
-                  setMessage={setMessage}
-                  setError={setError}
-                />
+              <div className="flex flex-wrap gap-1 rounded-2xl bg-white p-1 shadow-sm">
+                {patientTabs.map(([id, label]) => (
+                  <button key={id} type="button" onClick={() => setPatientTab(id)} className={`rounded-xl px-4 py-2 text-sm font-black ${patientTab === id ? 'bg-sky-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>{label}</button>
+                ))}
               </div>
-              <div className="grid gap-5 2xl:grid-cols-[1fr_1fr]">
-                <DoctorLabsPanel labs={clinical.latestLabs} />
-                <DoctorPrescriptionPanel prescription={clinical.prescription} session={clinical.currentSession} />
-              </div>
-              <div className="grid gap-5 2xl:grid-cols-[.85fr_1.15fr]">
-                <DoctorMonthlyEvaluationPanel evaluation={clinical.monthlyEvaluation} analytics={clinical.analytics} />
-                <DoctorTimelinePanel items={clinical.timeline} />
-              </div>
+              {patientTab === 'session' && (
+                <div className="grid gap-4 2xl:grid-cols-[1.15fr_.85fr]">
+                  <DoctorCurrentSessionPanel data={clinical} onSessionEdit={onSessionEdit} />
+                  <DoctorAlertsAndActions
+                    data={clinical}
+                    lookups={lookups}
+                    onLabEdit={onLabEdit}
+                    onTimeline={() => onPatientTimeline(clinical.patient.patientId)}
+                    onApproveSession={approveCurrentSession}
+                    onSaveAction={saveDoctorAction}
+                    onIssueMedication={issueMedicationFromDoctor}
+                    setMessage={setMessage}
+                    setError={setError}
+                  />
+                </div>
+              )}
+              {patientTab === 'labs' && <DoctorLabsPanel labs={clinical.latestLabs} />}
+              {patientTab === 'plan' && <DoctorPrescriptionPanel prescription={clinical.prescription} session={clinical.currentSession} />}
+              {patientTab === 'monthly' && <DoctorMonthlyEvaluationPanel evaluation={clinical.monthlyEvaluation} analytics={clinical.analytics} />}
+              {patientTab === 'timeline' && <DoctorTimelinePanel items={clinical.timeline} />}
             </>
           )}
         </main>
@@ -389,40 +400,34 @@ export function DoctorWorkspacePage({
   )
 }
 
-function DoctorHeroMetric({ label, value, danger, warn }: { label: string; value: number; danger?: boolean; warn?: boolean }) {
-  const tone = danger ? 'bg-red-500/20 text-white ring-red-200/40' : warn ? 'bg-amber-400/20 text-white ring-amber-100/40' : 'bg-white/15 text-white ring-white/20'
-  return <div className={`rounded-2xl p-3 text-center ring-1 ${tone}`}><p className="text-[11px] font-bold opacity-90">{label}</p><b className="mt-1 block text-2xl">{value}</b></div>
-}
-
 function DoctorPatientHeader({ data, onTimeline }: { data: DoctorClinicalDashboard; onTimeline: () => void }) {
   const p = data.patient
+  const [showMore, setShowMore] = useState(false)
+  const infectionPositive = Boolean(p.infectionStatus && !p.infectionStatus.includes('سلبي'))
   return (
-    <section className="sticky top-3 z-10 overflow-hidden rounded-[28px] border border-sky-100 bg-white/90 shadow-sm backdrop-blur">
-      <div className="grid gap-4 p-5 lg:grid-cols-[96px_1fr_auto]">
-        <div className="grid h-24 w-24 place-items-center rounded-3xl bg-gradient-to-br from-sky-100 to-emerald-100 text-3xl font-black text-sky-800">{p.fullNameAr.slice(0, 1)}</div>
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-2xl font-black text-slate-900">{p.fullNameAr}</h2>
-            <span className="rounded-full bg-sky-50 px-3 py-1 text-xs font-black text-sky-700">#{p.medicalRecordNo}</span>
-            <span className={`rounded-full px-3 py-1 text-xs font-black ${p.infectionStatus && !p.infectionStatus.includes('سلبي') ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>{p.infectionStatus || 'عدوى غير محددة'}</span>
-            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black text-slate-700">{p.patientStatus || '-'}</span>
-          </div>
-          <div className="mt-4 grid gap-3 text-sm text-slate-600 sm:grid-cols-2 xl:grid-cols-4">
-            <DoctorHeaderFact label="العمر / الجنس" value={`${p.age ?? '-'} / ${p.gender ?? '-'}`} />
-            <DoctorHeaderFact label="الوردية / الأيام" value={`${p.preferredShift || '-'} / ${p.scheduledDays || '-'}`} />
-            <DoctorHeaderFact label="الجهاز / الغرفة" value={`${p.machineName || '-'} / ${p.roomName || '-'}`} />
-            <DoctorHeaderFact label="الطبيب المشرف" value={p.doctorName || '-'} />
-            <DoctorHeaderFact label="آخر جلسة" value={p.lastSessionDate || '-'} />
-            <DoctorHeaderFact label="أول جلسة" value={p.firstDialysisDate || '-'} />
-            <DoctorHeaderFact label="مدة العلاج" value={`${p.treatmentDays} يوم`} />
-            <DoctorHeaderFact label="الهاتف" value={p.mobileNo || '-'} />
-          </div>
-        </div>
-        <div className="grid gap-2">
-          <div className="grid h-24 w-24 place-items-center rounded-2xl border border-slate-200 bg-slate-50 text-center text-xs font-black text-slate-700">{p.qrCode || 'QR'}</div>
-          <button onClick={onTimeline} className="rounded-xl bg-sky-600 px-4 py-2 text-xs font-black text-white">Timeline</button>
+    // One line with what matters at the bedside; the rest only on demand.
+    <section className="sticky top-3 z-10 rounded-[1.35rem] border border-sky-100 bg-white/95 px-4 py-3 shadow-sm backdrop-blur">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h2 className="text-lg font-black text-slate-900">{p.fullNameAr}</h2>
+        <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-black text-sky-700">#{p.medicalRecordNo}</span>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-black ${infectionPositive ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>{p.infectionStatus || 'سلبي'}</span>
+        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-black text-slate-700">{p.patientStatus || '-'}</span>
+        <span className="text-xs font-bold text-slate-500">{p.age ?? '-'} سنة • {p.gender ?? '-'} • {p.doctorName || 'بدون طبيب'} • {p.scheduledDays || '-'}</span>
+        <div className="mr-auto flex gap-2">
+          <button type="button" onClick={() => setShowMore((value) => !value)} className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-black text-slate-700">{showMore ? 'أقل' : 'المزيد'}</button>
+          <button type="button" onClick={onTimeline} className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-black text-white">الخط الزمني</button>
         </div>
       </div>
+      {showMore && (
+        <div className="mt-3 grid gap-2 text-sm text-slate-600 sm:grid-cols-2 xl:grid-cols-4">
+          <DoctorHeaderFact label="الوردية / الأيام" value={`${p.preferredShift || '-'} / ${p.scheduledDays || '-'}`} />
+          <DoctorHeaderFact label="الجهاز / الغرفة" value={`${p.machineName || '-'} / ${p.roomName || '-'}`} />
+          <DoctorHeaderFact label="آخر جلسة" value={p.lastSessionDate || '-'} />
+          <DoctorHeaderFact label="أول جلسة" value={p.firstDialysisDate || '-'} />
+          <DoctorHeaderFact label="مدة العلاج" value={`${p.treatmentDays} يوم`} />
+          <DoctorHeaderFact label="الهاتف" value={p.mobileNo || '-'} />
+        </div>
+      )}
     </section>
   )
 }
@@ -496,6 +501,7 @@ function DoctorAlertsAndActions({
 }) {
   const session = data.currentSession
   const isOpen = Boolean(session?.isOpen)
+  const [openForm, setOpenForm] = useState<'action' | 'issue' | null>(null)
   const [actionForm, setActionForm] = useState({ actionType: 'NOTE', priorityCode: 'ROUTINE', radiologyExamTypeId: '' as number | '', details: '', requiresFollowUp: false, followUpDate: '' })
   const [issueForm, setIssueForm] = useState({ inventoryItemId: '' as number | '', quantity: '' as number | '', doseText: '', notes: '' })
   const [busy, setBusy] = useState(false)
@@ -541,36 +547,43 @@ function DoctorAlertsAndActions({
       setBusy(false)
     }
   }
+  // Forms stay hidden until the doctor picks an action, so the panel shows only alerts and buttons.
+  const openAction = (actionType: string) => {
+    setActionForm({ ...actionForm, actionType, details: '' })
+    setOpenForm('action')
+  }
   return (
     <Panel>
       <div className="mb-4 flex items-start justify-between gap-3">
         <div>
           <h3 className="text-lg font-black">قرارات الطبيب والتنبيهات</h3>
-          <p className="mt-1 text-sm font-bold text-slate-500">أهم التنبيهات فقط في الأعلى، وباقي التفاصيل محفوظة داخل ملف المريض الزمني.</p>
+
         </div>
         <span className={`rounded-full px-3 py-1 text-xs font-black ${isOpen ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
           {isOpen ? 'جلسة مفتوحة' : 'لا توجد جلسة مفتوحة'}
         </span>
       </div>
       <div className="grid gap-2">
-        {data.alerts.slice(0, 4).map((alert, index) => (
+        {data.alerts.slice(0, 3).map((alert, index) => (
           <div key={index} className={`rounded-2xl p-3 text-sm font-bold ${alert.severity === 'critical' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'}`}>
             {alert.title}<span className="mt-1 block text-xs opacity-80">{alert.details}</span>
           </div>
         ))}
-        {data.alerts.length > 4 && <button type="button" onClick={onTimeline} className="rounded-2xl bg-slate-50 p-3 text-sm font-black text-slate-600">عرض كل التنبيهات والأحداث في Timeline</button>}
+        {data.alerts.length > 3 && <button type="button" onClick={onTimeline} className="rounded-2xl bg-slate-50 p-3 text-sm font-black text-slate-600">عرض كل التنبيهات والأحداث في Timeline</button>}
         {!data.alerts.length && <div className="rounded-2xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">لا توجد تنبيهات حرجة حالياً.</div>}
       </div>
-      <div className="mt-5 grid grid-cols-2 gap-2">
+      <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3">
         <DoctorAction label="طلب تحاليل" onClick={() => data.currentSession && onLabEdit(0, data.currentSession.dialysisSessionId)} />
-        <DoctorAction label="تعديل خطة العلاج" onClick={() => setActionForm({ ...actionForm, actionType: 'PLAN_CHANGE', details: '' })} disabled={!isOpen} />
-        <DoctorAction label="وصفة علاجية" onClick={() => setActionForm({ ...actionForm, actionType: 'PRESCRIPTION', details: '' })} disabled={!isOpen} />
-        <DoctorAction label="طلب أشعة" onClick={() => setActionForm({ ...actionForm, actionType: 'RADIOLOGY', details: '' })} disabled={!isOpen} />
-        <DoctorAction label="طلب استشارة" onClick={() => setActionForm({ ...actionForm, actionType: 'CONSULTATION', details: '' })} disabled={!isOpen} />
+        <DoctorAction label="ملاحظة طبية" onClick={() => openAction('NOTE')} disabled={!isOpen} />
+        <DoctorAction label="تعديل خطة العلاج" onClick={() => openAction('PLAN_CHANGE')} disabled={!isOpen} />
+        <DoctorAction label="وصفة علاجية" onClick={() => openAction('PRESCRIPTION')} disabled={!isOpen} />
+        <DoctorAction label="طلب أشعة" onClick={() => openAction('RADIOLOGY')} disabled={!isOpen} />
+        <DoctorAction label="طلب استشارة" onClick={() => openAction('CONSULTATION')} disabled={!isOpen} />
+        <DoctorAction label="صرف دواء / مستهلك" onClick={() => setOpenForm('issue')} disabled={!isOpen} />
         <DoctorAction label="اعتماد الجلسة" onClick={() => data.currentSession && onApproveSession(data.currentSession.dialysisSessionId)} disabled={!isOpen && !session?.isAwaitingApproval} />
       </div>
-      <form className="mt-5 grid gap-3 rounded-2xl border border-slate-100 bg-slate-50 p-3" onSubmit={submitAction}>
-        <h4 className="font-black">قرار أو أمر طبي مرتبط بالجلسة</h4>
+      {openForm === 'action' && <form className="mt-5 grid gap-3 rounded-2xl border border-slate-100 bg-slate-50 p-3" onSubmit={submitAction}>
+        <div className="flex items-center justify-between"><h4 className="font-black">قرار أو أمر طبي مرتبط بالجلسة</h4><button type="button" className="text-xs font-black text-slate-500" onClick={() => setOpenForm(null)}>إغلاق</button></div>
         <div className="grid gap-2 md:grid-cols-3">
           <select className="input" disabled={!isOpen || busy} value={actionForm.actionType} onChange={(e) => setActionForm({ ...actionForm, actionType: e.target.value })}>
             <option value="NOTE">ملاحظة طبية</option>
@@ -602,9 +615,9 @@ function DoctorAlertsAndActions({
         )}
         <textarea className="input min-h-24" disabled={!isOpen || busy} value={actionForm.details} onChange={(e) => setActionForm({ ...actionForm, details: e.target.value })} placeholder="تفاصيل القرار، الاستشارة، تعديل الخطة، أو سبب طلب الأشعة" />
         <button className="btn-primary w-fit" disabled={!isOpen || busy}>{busy ? 'جار الحفظ...' : 'حفظ الإجراء الطبي'}</button>
-      </form>
-      <form className="mt-4 grid gap-3 rounded-2xl border border-sky-100 bg-sky-50/50 p-3" onSubmit={submitMedicationIssue}>
-        <h4 className="font-black">صرف دواء أو مستهلك أثناء الجلسة</h4>
+      </form>}
+      {openForm === 'issue' && <form className="mt-4 grid gap-3 rounded-2xl border border-sky-100 bg-sky-50/50 p-3" onSubmit={submitMedicationIssue}>
+        <div className="flex items-center justify-between"><h4 className="font-black">صرف دواء أو مستهلك أثناء الجلسة</h4><button type="button" className="text-xs font-black text-slate-500" onClick={() => setOpenForm(null)}>إغلاق</button></div>
         <div className="grid gap-2 md:grid-cols-[1.2fr_.6fr_.8fr]">
           <select className="input" disabled={!isOpen || busy} value={issueForm.inventoryItemId} onChange={(e) => setIssueForm({ ...issueForm, inventoryItemId: Number(e.target.value) || '' })}>
             <option value="">الصنف من المخزون</option>
@@ -615,7 +628,7 @@ function DoctorAlertsAndActions({
         </div>
         <input className="input" disabled={!isOpen || busy} value={issueForm.notes} onChange={(e) => setIssueForm({ ...issueForm, notes: e.target.value })} placeholder="ملاحظات الصرف" />
         <button className="btn-secondary w-fit" disabled={!isOpen || busy}>{busy ? 'جار الصرف...' : 'صرف وربط بالجلسة'}</button>
-      </form>
+      </form>}
     </Panel>
   )
 }
