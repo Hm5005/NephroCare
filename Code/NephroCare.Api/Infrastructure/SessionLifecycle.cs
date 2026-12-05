@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.Data.SqlClient;
+using NephroCare.Api.Models;
 using NephroCare.Api.Security;
 
 namespace NephroCare.Api.Infrastructure;
@@ -13,6 +14,9 @@ namespace NephroCare.Api.Infrastructure;
 ///    │                                                   ▲                  │
 ///    └──────────────doctor may approve directly──────────┘    doctor "re-open" with a reason ──► OPEN
 ///   PLANNED / OPEN ──"cancel"──► CANCELLED
+///   OPEN ──"emergency stop" (reason required)──► EMERGENCY_STOP ──doctor "approve"──► APPROVED
+///
+/// Pre/post weight and blood pressure are saved with SaveVitalsAsync; a session cannot be ended without them.
 ///
 /// Opening (PLANNED → OPEN) goes through daily attendance in EnterpriseEndpoints, and extra/emergency sessions
 /// through SessionEndpoints.CreateAsync, which applies the same checks.
@@ -22,9 +26,10 @@ public static class SessionLifecycle
     private sealed record SessionState(long SessionId, int PatientId, DateTime SessionDate, string StatusCode, int ReadingCount, string? SessionNo);
 
     // ---------- end (nurse): the patient is off the machine, the doctor still has to approve ----------
-    public static async Task<IResult> EndAsync(HttpContext ctx, Db db, long sessionId, string? notes)
+    public static async Task<IResult> EndAsync(HttpContext ctx, Db db, long sessionId, string? notes, SessionVitals? vitals = null)
     {
         if (!HasAny(ctx, "SESSION.MANAGE", "SESSION.MONITOR", "SESSION.NURSING")) return PermissionExtensions.ForbiddenArabic();
+        if (vitals is not null && ValidateVitals(vitals) is { } invalid) return Bad(invalid);
 
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
@@ -35,6 +40,9 @@ public static class SessionLifecycle
             if (s is null) return NotFound();
             if (s.StatusCode != "OPEN") return Bad("لا يمكن إنهاء إلا جلسة مفتوحة.");
             if (s.ReadingCount == 0) return Bad("سجّل قراءة تمريضية واحدة على الأقل قبل إنهاء الجلسة.");
+            if (vitals is not null) await WriteVitalsAsync(conn, tx, sessionId, vitals);
+            if (await MissingVitalsAsync(conn, tx, sessionId) is { } missing)
+                return Bad($"لا يمكن إنهاء الجلسة قبل تسجيل: {missing}.");
 
             await ExecAsync(conn, tx, @"
 UPDATE dialysis.DialysisSessions
@@ -112,9 +120,11 @@ WHERE DialysisSessionID = @ID;", ("@ID", sessionId));
             if (s.StatusCode == "APPROVED") return new(ApproveCode.Invalid, "الجلسة معتمدة مسبقًا.", s.SessionNo);
             if (waitingOnly && s.StatusCode != "WAITING_DOCTOR_APPROVAL")
                 return new(ApproveCode.Invalid, "لم يُنهها الممرض بعد؛ اعتمدها من ملف الجلسة.", s.SessionNo);
-            if (s.StatusCode is not ("OPEN" or "WAITING_DOCTOR_APPROVAL"))
-                return new(ApproveCode.Invalid, "لا يمكن اعتماد إلا جلسة مفتوحة أو بانتظار الاعتماد.", s.SessionNo);
-            if (s.ReadingCount == 0) return new(ApproveCode.Invalid, "لا يمكن الاعتماد قبل تسجيل قراءة تمريضية واحدة على الأقل.", s.SessionNo);
+            if (s.StatusCode is not ("OPEN" or "WAITING_DOCTOR_APPROVAL" or "EMERGENCY_STOP"))
+                return new(ApproveCode.Invalid, "لا يمكن اعتماد إلا جلسة مفتوحة أو بانتظار الاعتماد أو موقوفة طارئًا.", s.SessionNo);
+            // An emergency stop can happen before the first reading; the doctor reviews it as it is.
+            if (s.ReadingCount == 0 && s.StatusCode != "EMERGENCY_STOP")
+                return new(ApproveCode.Invalid, "لا يمكن الاعتماد قبل تسجيل قراءة تمريضية واحدة على الأقل.", s.SessionNo);
 
             var staffId = StaffId(ctx);
             await ExecAsync(conn, tx, @"
@@ -131,7 +141,7 @@ WHERE DialysisSessionID = @ID;", ("@ID", sessionId), ("@StaffID", staffId > 0 ? 
             await ReleaseMachineAsync(conn, tx, sessionId, UserId(ctx), "تحرير الجهاز عند اعتماد الجلسة");
             await recalculateCost(conn, tx, sessionId);
             await AuditWriter.WriteAsync(conn, ctx, "SESSION_APPROVE", "dialysis.DialysisSessions", sessionId.ToString(),
-                s.StatusCode == "OPEN" ? "مفتوحة" : "بانتظار الاعتماد", notes ?? "اعتماد الجلسة وقفلها", tx);
+                s.StatusCode switch { "OPEN" => "مفتوحة", "EMERGENCY_STOP" => "إيقاف طارئ", _ => "بانتظار الاعتماد" }, notes ?? "اعتماد الجلسة وقفلها", tx);
             await tx.CommitAsync();
             return new(ApproveCode.Approved, "تم اعتماد الجلسة وقفلها واحتساب التكلفة.", s.SessionNo);
         }
@@ -178,6 +188,121 @@ WHERE DialysisSessionID = @ID;", ("@ID", sessionId), ("@UserID", UserId(ctx)), (
             throw;
         }
     }
+
+    // ---------- emergency stop (nurse or doctor): the session is stopped early for the patient's safety ----------
+    public static async Task<IResult> EmergencyStopAsync(HttpContext ctx, Db db, long sessionId, string? reason, SessionVitals? vitals)
+    {
+        if (!HasAny(ctx, "SESSION.MANAGE", "SESSION.MONITOR", "SESSION.NURSING", "SESSION.APPROVE")) return PermissionExtensions.ForbiddenArabic();
+        var why = reason?.Trim();
+        if (string.IsNullOrWhiteSpace(why) || why.Length < 5) return Bad("سبب الإيقاف الطارئ مطلوب (5 أحرف على الأقل).");
+        if (vitals is not null && ValidateVitals(vitals) is { } invalid) return Bad(invalid);
+
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync();
+        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();
+        try
+        {
+            var s = await LoadForUpdateAsync(conn, tx, sessionId);
+            if (s is null) return NotFound();
+            if (s.StatusCode != "OPEN") return Bad("الإيقاف الطارئ لجلسة مفتوحة فقط.");
+            if (vitals is not null) await WriteVitalsAsync(conn, tx, sessionId, vitals);
+
+            await ExecAsync(conn, tx, @"
+UPDATE dialysis.DialysisSessions
+SET SessionStatusID = (SELECT TOP 1 SessionStatusID FROM ref.DialysisSessionStatuses WHERE StatusCode = N'EMERGENCY_STOP'),
+    AttendanceStatusID = (SELECT TOP 1 AttendanceStatusID FROM ref.PatientAttendanceStatuses WHERE StatusCode = N'COMPLETED'),
+    EmergencyOccurred = 1,
+    ActualEndTime = COALESCE(ActualEndTime, SYSDATETIME()),
+    SessionNotes = LEFT(CONCAT(SessionNotes, CASE WHEN SessionNotes IS NULL OR SessionNotes = N'' THEN N'' ELSE CHAR(13) + CHAR(10) END, N'[إيقاف طارئ] ', @Reason), 4000)
+WHERE DialysisSessionID = @ID;", ("@ID", sessionId), ("@Reason", why));
+            await MarkDailyAttendanceAsync(conn, tx, s, "COMPLETED", "إيقاف طارئ: " + why, UserId(ctx));
+            await ReleaseMachineAsync(conn, tx, sessionId, UserId(ctx), "تحرير الجهاز بعد إيقاف طارئ");
+            await AuditWriter.WriteAsync(conn, ctx, "SESSION_EMERGENCY_STOP", "dialysis.DialysisSessions", sessionId.ToString(), "مفتوحة", why, tx);
+            await tx.CommitAsync();
+            return Results.Ok(new { success = true, message = "تم إيقاف الجلسة طارئًا وتحرير الجهاز، وأُبلغ الطبيب لمراجعتها واعتمادها." });
+        }
+        catch
+        {
+            await tx.RollbackAsync();
+            throw;
+        }
+    }
+
+    // ---------- weight and blood pressure before and after the session ----------
+    public static async Task<IResult> SaveVitalsAsync(HttpContext ctx, Db db, long sessionId, SessionVitals vitals)
+    {
+        if (!HasAny(ctx, "SESSION.MANAGE", "SESSION.MONITOR", "SESSION.NURSING")) return PermissionExtensions.ForbiddenArabic();
+        if (ValidateVitals(vitals) is { } invalid) return Bad(invalid);
+
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync();
+        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();
+        try
+        {
+            var s = await LoadForUpdateAsync(conn, tx, sessionId);
+            if (s is null) return NotFound();
+            if (s.StatusCode is not ("OPEN" or "WAITING_DOCTOR_APPROVAL" or "EMERGENCY_STOP"))
+                return Bad("يمكن تسجيل الوزن والضغط للجلسة المفتوحة أو قبل اعتمادها فقط.");
+            await WriteVitalsAsync(conn, tx, sessionId, vitals);
+            await AuditWriter.WriteAsync(conn, ctx, "SESSION_VITALS", "dialysis.DialysisSessions", sessionId.ToString(), null, DescribeVitals(vitals), tx);
+            await tx.CommitAsync();
+            return Results.Ok(new { success = true, message = "تم حفظ الوزن والضغط" });
+        }
+        catch
+        {
+            await tx.RollbackAsync();
+            throw;
+        }
+    }
+
+    /// <summary>Plausibility limits for an adult dialysis patient; anything outside is a typing mistake.</summary>
+    private static string? ValidateVitals(SessionVitals v)
+    {
+        static bool Weight(decimal? x) => x is null or (>= 20 and <= 250);
+        static bool Sys(int? x) => x is null or (>= 50 and <= 260);
+        static bool Dia(int? x) => x is null or (>= 20 and <= 160);
+        if (!Weight(v.PreWeightKg) || !Weight(v.PostWeightKg)) return "الوزن يجب أن يكون بين 20 و250 كجم.";
+        if (!Sys(v.PreSystolicBp) || !Sys(v.PostSystolicBp)) return "الضغط الانقباضي يجب أن يكون بين 50 و260.";
+        if (!Dia(v.PreDiastolicBp) || !Dia(v.PostDiastolicBp)) return "الضغط الانبساطي يجب أن يكون بين 20 و160.";
+        if (v.PreSystolicBp <= v.PreDiastolicBp || v.PostSystolicBp <= v.PostDiastolicBp) return "الضغط الانقباضي يجب أن يكون أكبر من الانبساطي.";
+        if ((v.PreSystolicBp is null) != (v.PreDiastolicBp is null) || (v.PostSystolicBp is null) != (v.PostDiastolicBp is null))
+            return "أدخل الضغط كاملًا (الانقباضي والانبساطي).";
+        if (v.PreWeightKg is { } pre && v.PostWeightKg is { } post && Math.Abs(pre - post) > 10)
+            return "الفرق بين الوزن قبل الجلسة وبعدها أكبر من 10 كجم؛ راجع الأرقام.";
+        return null;
+    }
+
+    /// <summary>Only the values sent are changed; the others keep what was recorded before.</summary>
+    private static Task WriteVitalsAsync(SqlConnection conn, SqlTransaction tx, long sessionId, SessionVitals v) =>
+        ExecAsync(conn, tx, @"
+UPDATE dialysis.DialysisSessions
+SET PreWeight_Kg = COALESCE(@PreW, PreWeight_Kg),
+    PostWeight_Kg = COALESCE(@PostW, PostWeight_Kg),
+    StartSystolicBP = COALESCE(@PreS, StartSystolicBP),
+    StartDiastolicBP = COALESCE(@PreD, StartDiastolicBP),
+    EndSystolicBP = COALESCE(@PostS, EndSystolicBP),
+    EndDiastolicBP = COALESCE(@PostD, EndDiastolicBP)
+WHERE DialysisSessionID = @ID;", ("@ID", sessionId), ("@PreW", v.PreWeightKg), ("@PostW", v.PostWeightKg),
+            ("@PreS", v.PreSystolicBp), ("@PreD", v.PreDiastolicBp), ("@PostS", v.PostSystolicBp), ("@PostD", v.PostDiastolicBp));
+
+    private static async Task<string?> MissingVitalsAsync(SqlConnection conn, SqlTransaction tx, long sessionId)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT PreWeight_Kg, PostWeight_Kg, StartSystolicBP, EndSystolicBP FROM dialysis.DialysisSessions WHERE DialysisSessionID = @ID;";
+        cmd.Parameters.AddWithValue("@ID", sessionId);
+        await using var r = await cmd.ExecuteReaderAsync();
+        if (!await r.ReadAsync()) return null;
+        var missing = new List<string>();
+        if (r.IsDBNull(0)) missing.Add("الوزن قبل الجلسة");
+        if (r.IsDBNull(1)) missing.Add("الوزن بعد الجلسة");
+        if (r.IsDBNull(2)) missing.Add("الضغط قبل الجلسة");
+        if (r.IsDBNull(3)) missing.Add("الضغط بعد الجلسة");
+        return missing.Count == 0 ? null : string.Join("، ", missing);
+    }
+
+    private static string DescribeVitals(SessionVitals v) =>
+        $"قبل: {v.PreWeightKg?.ToString() ?? "-"} كجم {v.PreSystolicBp?.ToString() ?? "-"}/{v.PreDiastolicBp?.ToString() ?? "-"}، بعد: {v.PostWeightKg?.ToString() ?? "-"} كجم {v.PostSystolicBp?.ToString() ?? "-"}/{v.PostDiastolicBp?.ToString() ?? "-"}";
 
     // ---------- cancel: only a session that has not been ended or approved ----------
     public static async Task<IResult> CancelAsync(HttpContext ctx, Db db, long sessionId, string? reason)

@@ -8,6 +8,7 @@ import type { ApiRow, AuthState, PrescriptionForm, SessionDetailsResponse, Sessi
 import { askConfirm, askReason } from '../lib/dialogs'
 import { columnLabel, valueLabel } from '../lib/labels'
 import { MachineSelect, PatientPicker, SessionPicker } from '../components/Pickers'
+import { SessionVitalsPanel } from '../components/SessionVitalsPanel'
 
 const emptyPrescription: PrescriptionForm = {
   dialysisTimeMinutes: '',
@@ -481,11 +482,15 @@ function SessionOperationsCenter({
   const canEnd = ['SESSION.MANAGE', 'SESSION.MONITOR', 'SESSION.NURSING'].some((code) => auth.permissions.includes(code))
   const canApprove = auth.permissions.includes('SESSION.APPROVE')
   // One call per state change; the server (SessionLifecycle) enforces the same rules for every screen.
-  const transition = async (kind: 'end' | 'approve' | 'reopen') => {
-    const prompts = { end: 'إنهاء الجلسة؟ سيُحرَّر الجهاز وتُقفل القراءات، وتنتظر اعتماد الطبيب.', approve: 'اعتماد الجلسة؟ ستُقفل للقراءة فقط وتُحتسب تكلفتها.', reopen: '' }
+  const transition = async (kind: 'end' | 'approve' | 'reopen' | 'emergency-stop') => {
+    const prompts = { end: 'إنهاء الجلسة؟ سيُحرَّر الجهاز وتُقفل القراءات، وتنتظر اعتماد الطبيب.', approve: 'اعتماد الجلسة؟ ستُقفل للقراءة فقط وتُحتسب تكلفتها.', reopen: '', 'emergency-stop': '' }
     let body: Record<string, string> = {}
     if (kind === 'reopen') {
       const reason = (await askReason('سبب الرجوع عن الاعتماد (إلزامي):', { title: 'الرجوع عن الاعتماد', minLength: 5 }))?.trim()
+      if (!reason) return
+      body = { reason }
+    } else if (kind === 'emergency-stop') {
+      const reason = (await askReason('سبب الإيقاف الطارئ (مثل: هبوط حاد في الضغط، تشنج، نزيف في الوصلة):', { title: 'إيقاف طارئ', confirmLabel: 'إيقاف الجلسة الآن', minLength: 5 }))?.trim()
       if (!reason) return
       body = { reason }
     } else if (!await askConfirm(prompts[kind])) return
@@ -494,7 +499,7 @@ function SessionOperationsCenter({
     setIssueError('')
     try {
       await api(`/api/sessions/${sessionId}/${kind}`, { method: 'POST', body: JSON.stringify(body) }, auth.token)
-      setIssueMessage(kind === 'end' ? 'تم إنهاء الجلسة وإرسالها للطبيب.' : kind === 'approve' ? 'تم اعتماد الجلسة وقفلها.' : 'تم الرجوع عن الاعتماد. صحّح ثم اعتمد مجددًا.')
+      setIssueMessage(kind === 'end' ? 'تم إنهاء الجلسة وإرسالها للطبيب.' : kind === 'approve' ? 'تم اعتماد الجلسة وقفلها.' : kind === 'emergency-stop' ? 'تم إيقاف الجلسة طارئًا وإبلاغ الطبيب.' : 'تم الرجوع عن الاعتماد. صحّح ثم اعتمد مجددًا.')
       await onRefresh()
     } catch (err) {
       setIssueError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية')
@@ -516,7 +521,8 @@ function SessionOperationsCenter({
             <button type="button" className="btn-secondary" onClick={() => onRefresh()}>تحديث</button>
             <button type="button" className="btn-primary" disabled={!isOpen || !onLabRequest} onClick={() => onLabRequest?.(sessionId)}>طلب تحاليل لهذه الجلسة</button>
             {statusCode === 'OPEN' && canEnd && <button type="button" className="btn-secondary" disabled={transitionBusy} onClick={() => transition('end')}>إنهاء الجلسة وإرسالها للطبيب</button>}
-            {(statusCode === 'OPEN' || statusCode === 'WAITING_DOCTOR_APPROVAL') && canApprove && <button type="button" className="btn-primary" disabled={transitionBusy} onClick={() => transition('approve')}>اعتماد الجلسة</button>}
+            {statusCode === 'OPEN' && (canEnd || canApprove) && <button type="button" className="rounded-2xl bg-rose-600 px-4 py-2 text-sm font-black text-white shadow-sm hover:bg-rose-700 disabled:opacity-50" disabled={transitionBusy} onClick={() => transition('emergency-stop')}>إيقاف طارئ</button>}
+            {(statusCode === 'OPEN' || statusCode === 'WAITING_DOCTOR_APPROVAL' || statusCode === 'EMERGENCY_STOP') && canApprove && <button type="button" className="btn-primary" disabled={transitionBusy} onClick={() => transition('approve')}>اعتماد الجلسة</button>}
             {statusCode === 'APPROVED' && canApprove && <button type="button" className="btn-secondary" disabled={transitionBusy} onClick={() => transition('reopen')}>الرجوع عن الاعتماد</button>}
           </div>
         </div>
@@ -530,6 +536,7 @@ function SessionOperationsCenter({
           <WorkflowGuardrails isOpen={isOpen} isLocked={isLocked} />
         </div>
       </Panel>
+      <SessionVitalsPanel auth={auth} sessionId={sessionId} summary={summary} editable={['OPEN', 'WAITING_DOCTOR_APPROVAL', 'EMERGENCY_STOP'].includes(statusCode) && (canEnd || canApprove)} onSaved={onRefresh} />
       <Panel>
         <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
           <div>

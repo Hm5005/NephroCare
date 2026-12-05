@@ -742,6 +742,7 @@ WHERE IssueVoucherID=@IssueID;",
         await conn.OpenAsync();
         var rows = await RowsAsync(conn, @"
 SELECT ds.DialysisSessionID, ds.SessionNo, ds.SessionDate, ds.ActualStartTime, ds.PlannedStartTime,
+       ds.PreWeight_Kg AS PreWeightKg, ds.PostWeight_Kg AS PostWeightKg, ds.StartSystolicBP, ds.StartDiastolicBP, ds.EndSystolicBP, ds.EndDiastolicBP,
        p.PatientID, p.MedicalRecordNo, p.FullNameAr AS PatientName,
        doc.FullNameAr AS DoctorName, sh.ShiftNameAr,
        tg.GroupNameAr, m.MachineCode, m.MachineName,

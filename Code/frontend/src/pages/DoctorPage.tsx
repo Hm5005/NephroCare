@@ -130,7 +130,9 @@ function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: Auth
                     ? <input type="checkbox" className="mt-1 h-4 w-4 shrink-0" aria-label={`تحديد ${rowText(row, 'patientName')}`} checked={selected.has(id)} onChange={() => toggle(id)} />
                     : <span className="w-4 shrink-0" />)}
                   <div>
-                  {rowText(row, 'statusCode') === 'WAITING_DOCTOR_APPROVAL'
+                  {rowText(row, 'statusCode') === 'EMERGENCY_STOP'
+                    ? <span className="ml-2 rounded-full bg-red-700 px-2 py-0.5 text-xs font-black text-white">إيقاف طارئ — راجعها واعتمدها</span>
+                    : rowText(row, 'statusCode') === 'WAITING_DOCTOR_APPROVAL'
                     ? <span className="ml-2 rounded-full bg-rose-600 px-2 py-0.5 text-xs font-black text-white">أنهاها التمريض — بانتظار اعتمادك</span>
                     : <span className="ml-2 rounded-full bg-amber-500 px-2 py-0.5 text-xs font-black text-white">جلسة جارية</span>}
                   <b>{rowText(row, 'patientName')}</b>
@@ -139,7 +141,7 @@ function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: Auth
                 </div>
                 <div className="flex gap-2">
                   <button type="button" className="btn-secondary" onClick={() => onSessionEdit(id)}>فتح</button>
-                  {data.canApprove && <button type="button" className="btn-primary" disabled={busyKey === `s${id}` || readings === 0} title={readings === 0 ? 'لا يمكن الاعتماد قبل تسجيل قراءة واحدة على الأقل' : ''} onClick={() => approve(id)}>إنهاء واعتماد</button>}
+                  {data.canApprove && <button type="button" className="btn-primary" disabled={busyKey === `s${id}` || (readings === 0 && rowText(row, 'statusCode') !== 'EMERGENCY_STOP')} title={readings === 0 ? 'لا يمكن الاعتماد قبل تسجيل قراءة واحدة على الأقل' : ''} onClick={() => approve(id)}>{rowText(row, 'statusCode') === 'OPEN' ? 'إنهاء واعتماد' : 'اعتماد'}</button>}
                 </div>
               </div>
             )

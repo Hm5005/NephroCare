@@ -67,6 +67,10 @@ public sealed record SaveSessionRequest(
 
 public sealed record ReopenSessionRequest(string Reason);
 public sealed record SessionTransitionRequest(string? Notes);
+/// <summary>Weight (kg) and blood pressure before and after the session. Values left out are not changed.</summary>
+public sealed record SessionVitals(decimal? PreWeightKg, int? PreSystolicBp, int? PreDiastolicBp, decimal? PostWeightKg, int? PostSystolicBp, int? PostDiastolicBp);
+public sealed record EndSessionRequest(string? Notes, SessionVitals? Vitals);
+public sealed record EmergencyStopRequest(string? Reason, SessionVitals? Vitals);
 public sealed record BulkApproveRequest(List<long>? SessionIds, string? Notes);
 
 public sealed record PrescriptionForm(

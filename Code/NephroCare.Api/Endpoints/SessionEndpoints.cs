@@ -22,6 +22,8 @@ public static class SessionEndpoints
         group.MapPut("/{id:long}", UpdateAsync);
         group.MapDelete("/{id:long}", CancelAsync);
         group.MapPost("/{id:long}/end", EndAsync);
+        group.MapPost("/{id:long}/emergency-stop", EmergencyStopAsync);
+        group.MapPut("/{id:long}/vitals", SaveVitalsAsync);
         group.MapPost("/{id:long}/approve", ApproveAsync);
         group.MapPost("/approve-bulk", ApproveBulkAsync);
         group.MapPost("/{id:long}/reopen", ReopenAsync);
@@ -157,6 +159,7 @@ ORDER BY ds.SessionDate DESC, ds.DialysisSessionID DESC;";
 SELECT ds.DialysisSessionID, ds.SessionNo, ds.PatientID, p.MedicalRecordNo, p.FullNameAr AS PatientName,
        ds.SessionDate, st.StatusCode, st.StatusNameAr, ds.AttendanceStatusID, ast.StatusNameAr AS AttendanceStatusNameAr,
        ds.ActualStartTime, ds.ActualEndTime, ds.TotalSessionCost,
+       ds.PreWeight_Kg AS PreWeightKg, ds.PostWeight_Kg AS PostWeightKg, ds.StartSystolicBP, ds.StartDiastolicBP, ds.EndSystolicBP, ds.EndDiastolicBP,
        m.MachineCode, m.MachineName,
        CASE WHEN st.StatusCode = N'OPEN' THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS IsOpen,
        CASE WHEN st.StatusCode IN (N'COMPLETED', N'CANCELLED', N'APPROVED', N'ABSENT') THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS IsLocked
@@ -404,8 +407,14 @@ ELSE IF @GroupID IS NOT NULL
     private static Task<IResult> CancelAsync(HttpContext ctx, Db db, long id) =>
         SessionLifecycle.CancelAsync(ctx, db, id, null);
 
-    private static Task<IResult> EndAsync(HttpContext ctx, Db db, long id, SessionTransitionRequest? request) =>
-        SessionLifecycle.EndAsync(ctx, db, id, request?.Notes);
+    private static Task<IResult> EndAsync(HttpContext ctx, Db db, long id, EndSessionRequest? request) =>
+        SessionLifecycle.EndAsync(ctx, db, id, request?.Notes, request?.Vitals);
+
+    private static Task<IResult> EmergencyStopAsync(HttpContext ctx, Db db, long id, EmergencyStopRequest request) =>
+        SessionLifecycle.EmergencyStopAsync(ctx, db, id, request.Reason, request.Vitals);
+
+    private static Task<IResult> SaveVitalsAsync(HttpContext ctx, Db db, long id, SessionVitals vitals) =>
+        SessionLifecycle.SaveVitalsAsync(ctx, db, id, vitals);
 
     private static Task<IResult> ApproveAsync(HttpContext ctx, Db db, long id, SessionTransitionRequest? request) =>
         SessionLifecycle.ApproveAsync(ctx, db, id, request?.Notes, EnterpriseEndpoints.RecalculateSessionCostCoreAsync);

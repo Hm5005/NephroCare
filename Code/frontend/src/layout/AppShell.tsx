@@ -1,7 +1,8 @@
 import type { LucideIcon } from 'lucide-react'
-import { Activity, ArrowRight, Bell, CalendarClock, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, Gauge, HeartPulse, KeyRound, LayoutDashboard, LogOut, Menu, MonitorCog, PackageSearch, Search, Shield, UserRound, UsersRound, X } from 'lucide-react'
+import { Activity, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, Gauge, HeartPulse, KeyRound, LayoutDashboard, LogOut, Menu, MonitorCog, PackageSearch, Search, Shield, UserRound, UsersRound, X } from 'lucide-react'
 import type { FormEvent, ReactNode } from 'react'
 import { useEffect, useState } from 'react'
+import { AlertsBell } from '../components/AlertsBell'
 import { canAccessPage, startPageFor } from '../lib/access'
 import { api } from '../lib/api'
 import { patientFileNoFromScan } from '../lib/scan'
@@ -486,9 +487,7 @@ export function AppShell({
                 <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                 جلسة آمنة
               </div>
-              <button type="button" className="grid h-11 w-11 place-items-center rounded-2xl border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50 transition" title="التنبيهات">
-                <Bell className="h-4 w-4" />
-              </button>
+              <AlertsBell auth={auth} setPage={setPage} />
 
               {/* قائمة المستخدم المنسدلة في أعلى الشريط على اليسار */}
               <div className="relative">

@@ -14,12 +14,47 @@ public static class DoctorEndpoints
 
         group.MapGet("/workspace", GetWorkspaceAsync);
         group.MapGet("/inbox", GetInboxAsync);
+        group.MapGet("/alerts", GetAlertsAsync);
         group.MapGet("/lookups", GetLookupsAsync);
         group.MapGet("/patients/{patientId:int}/clinical-dashboard", GetClinicalDashboardAsync);
         group.MapGet("/patients/{patientId:int}/trends", GetTrendsAsync);
         group.MapPost("/sessions/{sessionId:long}/actions", CreateDoctorActionAsync);
 
         return app;
+    }
+
+    // Polled by every open screen of a doctor (about every 30 s): what must reach the doctor at once,
+    // even when the doctor's page is not open: open critical lab results and emergency-stopped sessions.
+    private static async Task<IResult> GetAlertsAsync(HttpContext ctx, Db db)
+    {
+        if (!ctx.User.HasPermission("DOCTOR.WORKSPACE")) return Results.Ok(new { success = true, data = new { items = Array.Empty<object>() } });
+        var staffId = GetStaffId(ctx);
+        var canViewAll = CanViewAllPatients(ctx);
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync();
+        var items = await ScopedRowsAsync(conn, staffId, canViewAll, @"
+SELECT TOP 30 *
+FROM (
+    SELECT N'CRITICAL_LAB' AS Kind, CONCAT(N'lab-', n.LabCriticalNotificationID) AS AlertKey, n.LabCriticalNotificationID AS RefID,
+           n.NotificationText AS Text, n.CreatedAt, p.PatientID, p.FullNameAr AS PatientName, p.MedicalRecordNo, lo.LabOrderID, CAST(NULL AS BIGINT) AS DialysisSessionID
+    FROM lab.LabCriticalNotifications n
+    INNER JOIN core.Patients p ON p.PatientID = n.PatientID
+    LEFT JOIN lab.LabResults r ON r.LabResultID = n.LabResultID
+    LEFT JOIN lab.LabOrderTests lot ON lot.LabOrderTestID = r.LabOrderTestID
+    LEFT JOIN lab.LabOrders lo ON lo.LabOrderID = lot.LabOrderID
+    WHERE n.NotificationStatus = N'OPEN'
+      AND (@CanViewAll = 1 OR n.DoctorStaffID = @StaffID)
+    UNION ALL
+    SELECT N'EMERGENCY_STOP', CONCAT(N'stop-', ds.DialysisSessionID), ds.DialysisSessionID,
+           CONCAT(N'إيقاف طارئ للجلسة ', ds.SessionNo), COALESCE(ds.ActualEndTime, ds.CreatedAt), p.PatientID, p.FullNameAr, p.MedicalRecordNo, NULL, ds.DialysisSessionID
+    FROM dialysis.DialysisSessions ds
+    INNER JOIN core.Patients p ON p.PatientID = ds.PatientID
+    INNER JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID = ds.SessionStatusID
+    WHERE st.StatusCode = N'EMERGENCY_STOP'
+      AND (@CanViewAll = 1 OR ds.ResponsibleDoctorID = @StaffID)
+) a
+ORDER BY CreatedAt DESC;");
+        return Results.Ok(new { success = true, data = new { items } });
     }
 
     // "Awaiting your decision": everything that needs the doctor today, in one list.
@@ -40,11 +75,11 @@ SELECT ds.DialysisSessionID, ds.SessionNo, p.PatientID, p.FullNameAr AS PatientN
 FROM dialysis.DialysisSessions ds
 INNER JOIN core.Patients p ON p.PatientID = ds.PatientID
 INNER JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID = ds.SessionStatusID
--- Ended by the nurse and waiting for the doctor (any day), plus today's sessions still running.
-WHERE (st.StatusCode = N'WAITING_DOCTOR_APPROVAL'
+-- Ended by the nurse (or stopped as an emergency) and waiting for the doctor (any day), plus today's sessions still running.
+WHERE (st.StatusCode IN (N'WAITING_DOCTOR_APPROVAL', N'EMERGENCY_STOP')
        OR (st.StatusCode = N'OPEN' AND ds.SessionDate = CONVERT(date, GETDATE())))
   AND (@CanViewAll = 1 OR ds.ResponsibleDoctorID = @StaffID)
-ORDER BY CASE WHEN st.StatusCode = N'WAITING_DOCTOR_APPROVAL' THEN 0 ELSE 1 END, ds.SessionDate, ds.ActualStartTime;");
+ORDER BY CASE st.StatusCode WHEN N'EMERGENCY_STOP' THEN 0 WHEN N'WAITING_DOCTOR_APPROVAL' THEN 1 ELSE 2 END, ds.SessionDate, ds.ActualStartTime;");
 
         var criticalAlerts = await ScopedRowsAsync(conn, staffId, canViewAll, @"
 SELECT TOP 50 n.LabCriticalNotificationID, n.NotificationText, n.CreatedAt,

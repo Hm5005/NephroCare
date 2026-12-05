@@ -3,7 +3,7 @@ import { InfectionBadge, MiniMetric, OverdueOpenSessionsPanel, Panel } from '../
 import { api } from '../lib/api'
 import { rowNumber, rowText, todayInput } from '../lib/shared'
 import type { ApiRow, AuthState } from '../types'
-import { askConfirm } from '../lib/dialogs'
+import { askConfirm, askReason } from '../lib/dialogs'
 
 // ==================== العناية السريرية والتلوين الفوري للعلامات الحيوية ====================
 function getSysColor(val: string | number | undefined | null) {
@@ -39,10 +39,23 @@ function getSpo2Color(val: string | number | undefined | null) {
   return 'border-emerald-300 bg-emerald-50/50 text-emerald-950 font-bold'
 }
 
+type Vitals = { preWeightKg: string; preSystolicBp: string; preDiastolicBp: string; postWeightKg: string; postSystolicBp: string; postDiastolicBp: string }
+
+const num = (v: string) => (v.trim() === '' ? null : Number(v))
+const vitalsBody = (v: Vitals) => ({
+  preWeightKg: num(v.preWeightKg), preSystolicBp: num(v.preSystolicBp), preDiastolicBp: num(v.preDiastolicBp),
+  postWeightKg: num(v.postWeightKg), postSystolicBp: num(v.postSystolicBp), postDiastolicBp: num(v.postDiastolicBp),
+})
+const vitalsFromRow = (row: ApiRow): Vitals => ({
+  preWeightKg: rowText(row, 'preWeightKg'), preSystolicBp: rowText(row, 'startSystolicBP'), preDiastolicBp: rowText(row, 'startDiastolicBP'),
+  postWeightKg: rowText(row, 'postWeightKg'), postSystolicBp: rowText(row, 'endSystolicBP'), postDiastolicBp: rowText(row, 'endDiastolicBP'),
+})
+
 export function NursingDailyWorkspacePage({ auth, onSessionEdit }: { auth: AuthState; onSessionEdit: (id: number) => void }) {
   const [date, setDate] = useState(todayInput())
   const [data, setData] = useState<{ rows: ApiRow[]; summary: ApiRow } | null>(null)
   const [forms, setForms] = useState<Record<number, { readingHourNo: string; systolicBp: string; diastolicBp: string; pulse: string; spo2: string; bfrMlMin: string; vp: string; ufRateMlHour: string; temperatureC: string; comments: string }>>({})
+  const [vitals, setVitals] = useState<Record<number, Vitals>>({})
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [stageFilter, setStageFilter] = useState<'all' | 'critical' | 'due' | 'monitoring' | 'ready'>('all')
@@ -71,17 +84,48 @@ export function NursingDailyWorkspacePage({ auth, onSessionEdit }: { auth: AuthS
   }
   const formFor = (sessionId: number) => forms[sessionId] ?? { readingHourNo: nextHourFor(sessionId), systolicBp: '', diastolicBp: '', pulse: '', spo2: '', bfrMlMin: '', vp: '', ufRateMlHour: '', temperatureC: '', comments: '' }
   const setFormFor = (sessionId: number, patch: Partial<ReturnType<typeof formFor>>) => setForms((current) => ({ ...current, [sessionId]: { ...formFor(sessionId), ...patch } }))
-  // The nurse ends the session; it moves to the doctor's "awaiting your decision" list for approval.
-  const endSession = async (sessionId: number) => {
-    if (!await askConfirm('إنهاء الجلسة؟ سيُحرَّر الجهاز وتُقفل القراءات، وتُرسل للطبيب للاعتماد.')) return
+  const vitalsFor = (row: ApiRow) => vitals[rowNumber(row, 'dialysisSessionID')] ?? vitalsFromRow(row)
+  const setVitalsFor = (row: ApiRow, patch: Partial<Vitals>) => setVitals((current) => ({ ...current, [rowNumber(row, 'dialysisSessionID')]: { ...vitalsFor(row), ...patch } }))
+  const saveVitals = async (row: ApiRow) => {
+    const sessionId = rowNumber(row, 'dialysisSessionID')
     setMessage('')
     setError('')
     try {
-      await api(`/api/sessions/${sessionId}/end`, { method: 'POST', body: JSON.stringify({}) }, auth.token)
+      await api(`/api/sessions/${sessionId}/vitals`, { method: 'PUT', body: JSON.stringify(vitalsBody(vitalsFor(row))) }, auth.token)
+      setMessage('تم حفظ الوزن والضغط.')
+      setVitals((current) => { const next = { ...current }; delete next[sessionId]; return next })
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر حفظ الوزن والضغط')
+    }
+  }
+  // The nurse ends the session with the after-session weight and pressure; it moves to the doctor's list for approval.
+  const endSession = async (row: ApiRow) => {
+    const sessionId = rowNumber(row, 'dialysisSessionID')
+    if (!await askConfirm('إنهاء الجلسة؟ سيُحفظ الوزن والضغط، ويُحرَّر الجهاز وتُقفل القراءات، وتُرسل للطبيب للاعتماد.')) return
+    setMessage('')
+    setError('')
+    try {
+      await api(`/api/sessions/${sessionId}/end`, { method: 'POST', body: JSON.stringify({ vitals: vitalsBody(vitalsFor(row)) }) }, auth.token)
       setMessage('تم إنهاء الجلسة وإرسالها للطبيب للاعتماد.')
       await load()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إنهاء الجلسة')
+    }
+  }
+  // Emergency stop: the patient comes off the machine now; the doctor is alerted at once.
+  const emergencyStop = async (row: ApiRow) => {
+    const sessionId = rowNumber(row, 'dialysisSessionID')
+    const reason = await askReason(`إيقاف طارئ لجلسة ${rowText(row, 'patientName')}. اكتب سبب الإيقاف (مثل: هبوط حاد في الضغط، تشنج، نزيف في الوصلة).`, { title: 'إيقاف طارئ', confirmLabel: 'إيقاف الجلسة الآن', minLength: 5 })
+    if (!reason) return
+    setMessage('')
+    setError('')
+    try {
+      await api(`/api/sessions/${sessionId}/emergency-stop`, { method: 'POST', body: JSON.stringify({ reason, vitals: vitalsBody(vitalsFor(row)) }) }, auth.token)
+      setMessage('تم إيقاف الجلسة طارئًا وإبلاغ الطبيب.')
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر الإيقاف الطارئ')
     }
   }
 
@@ -201,7 +245,8 @@ export function NursingDailyWorkspacePage({ auth, onSessionEdit }: { auth: AuthS
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button className="btn-secondary px-4 py-2" onClick={() => onSessionEdit(sessionId)}>فتح ملف الجلسة</button>
-                    <button className="btn-primary px-4 py-2" disabled={Number(row.readingCount ?? 0) === 0} title={Number(row.readingCount ?? 0) === 0 ? 'سجّل قراءة واحدة على الأقل قبل الإنهاء' : ''} onClick={() => endSession(sessionId)}>إنهاء الجلسة</button>
+                    <button className="btn-primary px-4 py-2" disabled={Number(row.readingCount ?? 0) === 0} title={Number(row.readingCount ?? 0) === 0 ? 'سجّل قراءة واحدة على الأقل قبل الإنهاء' : 'يتطلب الوزن والضغط قبل الجلسة وبعدها'} onClick={() => endSession(row)}>إنهاء الجلسة</button>
+                    <button className="rounded-2xl bg-rose-600 px-4 py-2 text-sm font-black text-white shadow-sm hover:bg-rose-700" onClick={() => emergencyStop(row)}>إيقاف طارئ</button>
                   </div>
                 </div>
                 <div className="mt-4 grid gap-2 text-xs font-bold text-slate-600 sm:grid-cols-4">
@@ -210,6 +255,24 @@ export function NursingDailyWorkspacePage({ auth, onSessionEdit }: { auth: AuthS
                   <span>SPO2: <b className="text-slate-900">{rowText(row, 'lastSPO2') || '-'}</b></span>
                   <span>قراءات: <b className="text-slate-900">{rowText(row, 'readingCount') || '0'}</b></span>
                 </div>
+                {(() => {
+                  const v = vitalsFor(row)
+                  return (
+                    <div className="mt-4 grid gap-2 rounded-2xl border border-slate-100 bg-slate-50/70 p-3 md:grid-cols-[auto_1fr_1fr_1fr_auto] md:items-center">
+                      <b className="text-xs font-black text-slate-700">قبل الجلسة</b>
+                      <input className="input" inputMode="decimal" placeholder="الوزن كجم" value={v.preWeightKg} onChange={(e) => setVitalsFor(row, { preWeightKg: e.target.value })} />
+                      <input className={`input ${getSysColor(v.preSystolicBp)}`} inputMode="numeric" placeholder="الضغط الانقباضي" value={v.preSystolicBp} onChange={(e) => setVitalsFor(row, { preSystolicBp: e.target.value })} />
+                      <input className={`input ${getDiaColor(v.preDiastolicBp)}`} inputMode="numeric" placeholder="الضغط الانبساطي" value={v.preDiastolicBp} onChange={(e) => setVitalsFor(row, { preDiastolicBp: e.target.value })} />
+                      <span className="hidden md:block" />
+                      <b className="text-xs font-black text-slate-700">بعد الجلسة</b>
+                      <input className="input" inputMode="decimal" placeholder="الوزن كجم" value={v.postWeightKg} onChange={(e) => setVitalsFor(row, { postWeightKg: e.target.value })} />
+                      <input className={`input ${getSysColor(v.postSystolicBp)}`} inputMode="numeric" placeholder="الضغط الانقباضي" value={v.postSystolicBp} onChange={(e) => setVitalsFor(row, { postSystolicBp: e.target.value })} />
+                      <input className={`input ${getDiaColor(v.postDiastolicBp)}`} inputMode="numeric" placeholder="الضغط الانبساطي" value={v.postDiastolicBp} onChange={(e) => setVitalsFor(row, { postDiastolicBp: e.target.value })} />
+                      <button type="button" className="btn-secondary px-4 py-2" onClick={() => saveVitals(row)}>حفظ الوزن والضغط</button>
+                      {v.preWeightKg && v.postWeightKg && <p className="text-xs font-bold text-slate-500 md:col-span-5">الماء المسحوب تقريبًا: {(Number(v.preWeightKg) - Number(v.postWeightKg)).toFixed(1)} لتر</p>}
+                    </div>
+                  )
+                })()}
                 <div className="mt-4 grid gap-2 md:grid-cols-6">
                   <select className="input" value={form.readingHourNo} onChange={(event) => setFormFor(sessionId, { readingHourNo: event.target.value })}>
                     <option value="0">Start</option>
