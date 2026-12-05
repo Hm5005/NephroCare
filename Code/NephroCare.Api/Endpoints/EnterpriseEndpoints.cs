@@ -2630,7 +2630,8 @@ VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), @Type, @QtyIn, @QtyOut, @
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         var (ok, message, file) = await backups.BackupAsync(conn, "FULL", ctx.RequestAborted, UserId(ctx));
-        await AuditWriter.WriteAsync(conn, ctx, "RUN_BACKUP", "ops.BackupRuns", file ?? "-", null, message);
+        // The record id column is short: the file name identifies the backup, the full path is in ops.BackupRuns.
+        await AuditWriter.WriteAsync(conn, ctx, "RUN_BACKUP", "ops.BackupRuns", file is null ? "-" : Path.GetFileName(file), null, message);
         return ok
             ? Results.Ok(new { success = true, message, data = new { file } })
             : Results.Json(new { success = false, message }, statusCode: StatusCodes.Status500InternalServerError);

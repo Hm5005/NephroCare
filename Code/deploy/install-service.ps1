@@ -137,7 +137,20 @@ if (-not $existing) {
 # Start after Windows has settled and after SQL Server; restart on failure (5s, 5s, then 30s).
 & sc.exe config $ServiceName start= delayed-auto | Out-Null
 $sqlServices = @(Get-Service -Name 'MSSQL$*', 'MSSQLSERVER' -ErrorAction SilentlyContinue)
-if ($sqlServices.Count -eq 1) { & sc.exe config $ServiceName depend= $sqlServices[0].Name | Out-Null }
+# Wait for the SQL Server instance named in the connection string (this computer may run several).
+$sqlDependency = $null
+$connection = (Get-Content $localSettings -Raw | ConvertFrom-Json).ConnectionStrings.NephroCare
+if ($connection -match '(?i)(?:Server|Data Source)\s*=\s*(?:tcp:)?([^;,]+)') {
+    $serverPart = $Matches[1].Trim()
+    $hostPart = ($serverPart -split '\\')[0]
+    $isLocal = $hostPart -in @('.', 'localhost', '(local)', '127.0.0.1', $env:COMPUTERNAME)
+    if ($isLocal) {
+        $instance = if ($serverPart -match '\\(.+)$') { 'MSSQL$' + $Matches[1] } else { 'MSSQLSERVER' }
+        $sqlDependency = $sqlServices | Where-Object { $_.Name -eq $instance } | Select-Object -First 1
+    }
+}
+if (-not $sqlDependency -and $sqlServices.Count -eq 1) { $sqlDependency = $sqlServices[0] }
+if ($sqlDependency) { & sc.exe config $ServiceName depend= $sqlDependency.Name | Out-Null; Write-Host "   starts after $($sqlDependency.Name)" }
 & sc.exe failure $ServiceName reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
 
 Write-Step "Preparing the backup folder(s)"
