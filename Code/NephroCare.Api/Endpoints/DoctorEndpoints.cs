@@ -32,17 +32,18 @@ public static class DoctorEndpoints
         await conn.OpenAsync();
 
         var openSessions = await ScopedRowsAsync(conn, staffId, canViewAll, @"
-SELECT ds.DialysisSessionID, ds.SessionNo, p.PatientID, p.FullNameAr AS PatientName, p.MedicalRecordNo,
-       ds.ActualStartTime, DATEDIFF(minute, ds.ActualStartTime, SYSDATETIME()) AS ElapsedMinutes,
+SELECT ds.DialysisSessionID, ds.SessionNo, p.PatientID, p.FullNameAr AS PatientName, p.MedicalRecordNo, st.StatusCode, ds.SessionDate,
+       ds.ActualStartTime, DATEDIFF(minute, ds.ActualStartTime, COALESCE(ds.ActualEndTime, SYSDATETIME())) AS ElapsedMinutes,
        (SELECT COUNT(*) FROM dialysis.SessionReadings r WHERE r.DialysisSessionID = ds.DialysisSessionID) AS ReadingCount,
        (SELECT COUNT(*) FROM dialysis.SessionComplications c WHERE c.DialysisSessionID = ds.DialysisSessionID) AS ComplicationCount
 FROM dialysis.DialysisSessions ds
 INNER JOIN core.Patients p ON p.PatientID = ds.PatientID
 INNER JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID = ds.SessionStatusID
-WHERE st.StatusCode = N'OPEN'
-  AND ds.SessionDate = CONVERT(date, GETDATE())
+-- Ended by the nurse and waiting for the doctor (any day), plus today's sessions still running.
+WHERE (st.StatusCode = N'WAITING_DOCTOR_APPROVAL'
+       OR (st.StatusCode = N'OPEN' AND ds.SessionDate = CONVERT(date, GETDATE())))
   AND (@CanViewAll = 1 OR ds.ResponsibleDoctorID = @StaffID)
-ORDER BY ds.ActualStartTime;");
+ORDER BY CASE WHEN st.StatusCode = N'WAITING_DOCTOR_APPROVAL' THEN 0 ELSE 1 END, ds.SessionDate, ds.ActualStartTime;");
 
         var criticalAlerts = await ScopedRowsAsync(conn, staffId, canViewAll, @"
 SELECT TOP 50 n.LabCriticalNotificationID, n.NotificationText, n.CreatedAt,
@@ -577,7 +578,8 @@ SELECT TOP 1 ds.DialysisSessionID, ds.SessionNo, CONVERT(NVARCHAR(10), ds.Sessio
        ds.PreWeight_Kg, ds.PostWeight_Kg, pr.UFGoal_L, ds.CalculatedUF_L, pr.BFR_ML_Min, pr.UFRate_ML_Hour,
        COALESCE(latest.SystolicBP, ds.StartSystolicBP, ds.EndSystolicBP) AS LatestSystolicBP,
        COALESCE(latest.DiastolicBP, ds.StartDiastolicBP, ds.EndDiastolicBP) AS LatestDiastolicBP,
-       latest.Pulse, latest.SPO2, latest.Temperature_C, latest.VP
+       latest.Pulse, latest.SPO2, latest.Temperature_C, latest.VP,
+       CASE WHEN st.StatusCode = N'WAITING_DOCTOR_APPROVAL' THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS IsAwaitingApproval
 FROM dialysis.DialysisSessions ds
 LEFT JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID = ds.SessionStatusID
 LEFT JOIN dialysis.DialysisPrescriptions pr ON pr.DialysisPrescriptionID = ds.DialysisPrescriptionID
@@ -594,6 +596,7 @@ ORDER BY CASE WHEN ds.SessionDate = CONVERT(date, GETDATE()) THEN 0 ELSE 1 END,
         await using var reader = await cmd.ExecuteReaderAsync(CommandBehavior.SingleRow);
         if (!await reader.ReadAsync()) return null;
 
+        var awaitingApproval = reader.GetBoolean(reader.GetOrdinal("IsAwaitingApproval"));
         var sessionId = reader.GetInt64(0);
         var sessionNo = reader.GetString(1);
         var sessionDate = reader.GetString(2);
@@ -651,7 +654,8 @@ ORDER BY CASE WHEN ds.SessionDate = CONVERT(date, GETDATE()) THEN 0 ELSE 1 END,
             temperature,
             vp,
             readings,
-            medications);
+            medications,
+            awaitingApproval);
     }
 
     private static async Task<IReadOnlyCollection<DoctorClinicalReading>> LoadClinicalReadingsAsync(SqlConnection conn, long sessionId)

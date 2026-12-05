@@ -24,7 +24,7 @@ SELECT
     (SELECT COUNT(*) FROM alert.Alerts WHERE IsAcknowledged = 0) AS OpenAlerts,
     (SELECT COUNT(*) FROM core.Patients WHERE CurrentInfectionTypeID <> 1 AND PatientStatusID = 1) AS InfectionPatients,
     (SELECT COUNT(*) FROM dialysis.DialysisSessions ds INNER JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID = ds.SessionStatusID
-      WHERE st.StatusCode = N'OPEN' AND ds.SessionDate < CONVERT(date, GETDATE())) AS OverdueOpenSessions,
+      WHERE st.StatusCode IN (N'OPEN', N'WAITING_DOCTOR_APPROVAL') AND ds.SessionDate < CONVERT(date, GETDATE())) AS OverdueOpenSessions,
     -- Today
     (SELECT COUNT(*) FROM dialysis.DialysisSessions ds INNER JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID = ds.SessionStatusID
       WHERE st.StatusCode = N'OPEN' AND ds.SessionDate = CONVERT(date, GETDATE())) AS OpenSessionsToday,

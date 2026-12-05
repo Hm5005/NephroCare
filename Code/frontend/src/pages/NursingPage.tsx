@@ -70,6 +70,20 @@ export function NursingDailyWorkspacePage({ auth, onSessionEdit }: { auth: AuthS
   }
   const formFor = (sessionId: number) => forms[sessionId] ?? { readingHourNo: nextHourFor(sessionId), systolicBp: '', diastolicBp: '', pulse: '', spo2: '', bfrMlMin: '', vp: '', ufRateMlHour: '', temperatureC: '', comments: '' }
   const setFormFor = (sessionId: number, patch: Partial<ReturnType<typeof formFor>>) => setForms((current) => ({ ...current, [sessionId]: { ...formFor(sessionId), ...patch } }))
+  // The nurse ends the session; it moves to the doctor's "awaiting your decision" list for approval.
+  const endSession = async (sessionId: number) => {
+    if (!confirm('إنهاء الجلسة؟ سيُحرَّر الجهاز وتُقفل القراءات، وتُرسل للطبيب للاعتماد.')) return
+    setMessage('')
+    setError('')
+    try {
+      await api(`/api/sessions/${sessionId}/end`, { method: 'POST', body: JSON.stringify({}) }, auth.token)
+      setMessage('تم إنهاء الجلسة وإرسالها للطبيب للاعتماد.')
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر إنهاء الجلسة')
+    }
+  }
+
   const saveReading = async (sessionId: number) => {
     const form = formFor(sessionId)
     setMessage('')
@@ -184,7 +198,10 @@ export function NursingDailyWorkspacePage({ auth, onSessionEdit }: { auth: AuthS
                       ملف {rowText(row, 'medicalRecordNo')} - {rowText(row, 'groupNameAr') || '-'} - {rowText(row, 'machineCode') || 'بدون جهاز'}
                     </p>
                   </div>
-                  <button className="btn-secondary px-4 py-2" onClick={() => onSessionEdit(sessionId)}>فتح ملف الجلسة</button>
+                  <div className="flex flex-wrap gap-2">
+                    <button className="btn-secondary px-4 py-2" onClick={() => onSessionEdit(sessionId)}>فتح ملف الجلسة</button>
+                    <button className="btn-primary px-4 py-2" disabled={Number(row.readingCount ?? 0) === 0} title={Number(row.readingCount ?? 0) === 0 ? 'سجّل قراءة واحدة على الأقل قبل الإنهاء' : ''} onClick={() => endSession(sessionId)}>إنهاء الجلسة</button>
+                  </div>
                 </div>
                 <div className="mt-4 grid gap-2 text-xs font-bold text-slate-600 sm:grid-cols-4">
                   <span>آخر BP: <b className="text-slate-900">{rowText(row, 'lastSystolicBP') || '-'}/{rowText(row, 'lastDiastolicBP') || '-'}</b></span>

@@ -644,6 +644,7 @@ export type DoctorClinicalDashboard = {
     sessionDate: string
     statusName?: string
     isOpen: boolean
+    isAwaitingApproval?: boolean
     isLocked: boolean
     plannedStartTime?: string
     actualStartTime?: string
@@ -779,6 +780,7 @@ export type OverdueSessionRow = {
   issueCount: number
   complicationCount: number
   isEmpty: boolean
+  statusCode?: string
 }
 
 export type OverdueSessionsData = {

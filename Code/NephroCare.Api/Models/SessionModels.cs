@@ -66,6 +66,7 @@ public sealed record SaveSessionRequest(
     IReadOnlyCollection<SessionReadingForm> Readings);
 
 public sealed record ReopenSessionRequest(string Reason);
+public sealed record SessionTransitionRequest(string? Notes);
 
 public sealed record PrescriptionForm(
     int? DialysisTimeMinutes,

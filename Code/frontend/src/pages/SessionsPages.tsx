@@ -134,7 +134,7 @@ function DailyAttendanceBoard({ auth, date, onSessionEdit }: { auth: AuthState; 
           method: 'POST',
           body: JSON.stringify({ patientId, sessionDate: date, attendanceCode, note }),
         }, auth.token))}
-        onComplete={(sessionId) => runAction('تم إنهاء الجلسة واعتمادها وتحرير الجهاز واحتساب التكلفة', () => api(`/api/enterprise/sessions/${sessionId}/complete`, {
+        onComplete={(sessionId) => runAction('تم إنهاء الجلسة وتحرير الجهاز، وأُرسلت للطبيب للاعتماد', () => api(`/api/sessions/${sessionId}/end`, {
           method: 'POST',
           body: JSON.stringify({ notes: 'إنهاء من شاشة مرضى اليوم' }),
         }, auth.token))}
@@ -206,7 +206,7 @@ export function SessionsPage({ auth, initialDate, onAdd, onEdit }: { auth: AuthS
         <div className="flex flex-wrap items-center gap-2">
           <input className="input w-44" type="date" value={date} onChange={(e) => setDate(e.target.value || todayInput())} />
           <button type="button" className="btn-secondary" onClick={() => setDate(todayInput())}>اليوم</button>
-          {canManage && <button onClick={onAdd} className="btn-primary inline-flex items-center gap-2"><Plus className="h-4 w-4" />جلسة جديدة</button>}
+          {canManage && <button onClick={onAdd} className="btn-primary inline-flex items-center gap-2"><Plus className="h-4 w-4" />جلسة إضافية / طارئة</button>}
         </div>
       </div>
       {view === 'attendance' && <div className="mt-5"><DailyAttendanceBoard auth={auth} date={date} onSessionEdit={onEdit} /></div>}
@@ -422,6 +422,7 @@ function SessionOperationsCenter({
 }) {
   const [issueForm, setIssueForm] = useState({ inventoryItemId: '' as number | '', quantity: '' as number | '', doseText: '', notes: '' })
   const [issueBusy, setIssueBusy] = useState(false)
+  const [transitionBusy, setTransitionBusy] = useState(false)
   const [issueMessage, setIssueMessage] = useState('')
   const [issueError, setIssueError] = useState('')
 
@@ -473,6 +474,31 @@ function SessionOperationsCenter({
   const isOpen = String(summary.isOpen ?? '').toLowerCase() === 'true' || summary.isOpen === true
   const isLocked = String(summary.isLocked ?? '').toLowerCase() === 'true' || summary.isLocked === true
   const canDirectIssue = auth.permissions.includes('INVENTORY.ISSUES') || auth.permissions.includes('SESSION.MANAGE')
+  const statusCode = rowText(summary, 'statusCode').toUpperCase()
+  const canEnd = ['SESSION.MANAGE', 'SESSION.MONITOR', 'SESSION.NURSING'].some((code) => auth.permissions.includes(code))
+  const canApprove = auth.permissions.includes('SESSION.APPROVE')
+  // One call per state change; the server (SessionLifecycle) enforces the same rules for every screen.
+  const transition = async (kind: 'end' | 'approve' | 'reopen') => {
+    const prompts = { end: 'إنهاء الجلسة؟ سيُحرَّر الجهاز وتُقفل القراءات، وتنتظر اعتماد الطبيب.', approve: 'اعتماد الجلسة؟ ستُقفل للقراءة فقط وتُحتسب تكلفتها.', reopen: '' }
+    let body: Record<string, string> = {}
+    if (kind === 'reopen') {
+      const reason = window.prompt('سبب الرجوع عن الاعتماد (إلزامي):')?.trim()
+      if (!reason) return
+      body = { reason }
+    } else if (!confirm(prompts[kind])) return
+    setTransitionBusy(true)
+    setIssueMessage('')
+    setIssueError('')
+    try {
+      await api(`/api/sessions/${sessionId}/${kind}`, { method: 'POST', body: JSON.stringify(body) }, auth.token)
+      setIssueMessage(kind === 'end' ? 'تم إنهاء الجلسة وإرسالها للطبيب.' : kind === 'approve' ? 'تم اعتماد الجلسة وقفلها.' : 'تم الرجوع عن الاعتماد. صحّح ثم اعتمد مجددًا.')
+      await onRefresh()
+    } catch (err) {
+      setIssueError(err instanceof Error ? err.message : 'تعذر تنفيذ العملية')
+    } finally {
+      setTransitionBusy(false)
+    }
+  }
   return (
     <div className="grid gap-5">
       <Panel>
@@ -486,6 +512,9 @@ function SessionOperationsCenter({
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn-secondary" onClick={() => onRefresh()}>تحديث</button>
             <button type="button" className="btn-primary" disabled={!isOpen || !onLabRequest} onClick={() => onLabRequest?.(sessionId)}>طلب تحاليل لهذه الجلسة</button>
+            {statusCode === 'OPEN' && canEnd && <button type="button" className="btn-secondary" disabled={transitionBusy} onClick={() => transition('end')}>إنهاء الجلسة وإرسالها للطبيب</button>}
+            {(statusCode === 'OPEN' || statusCode === 'WAITING_DOCTOR_APPROVAL') && canApprove && <button type="button" className="btn-primary" disabled={transitionBusy} onClick={() => transition('approve')}>اعتماد الجلسة</button>}
+            {statusCode === 'APPROVED' && canApprove && <button type="button" className="btn-secondary" disabled={transitionBusy} onClick={() => transition('reopen')}>الرجوع عن الاعتماد</button>}
           </div>
         </div>
         <div className="mt-5 grid gap-3 md:grid-cols-4">

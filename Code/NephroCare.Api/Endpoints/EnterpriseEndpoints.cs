@@ -641,76 +641,9 @@ SELECT TOP 1 SessionComplicationID FROM @NewComplications;",
         return Results.Ok(new { success = true, message = "تم تسجيل مضاعفة الجلسة وإضافتها للملف الزمني", data = new { complicationId = id } });
     }
 
-    private static async Task<IResult> CompleteSessionAsync(HttpContext ctx, Db db, long sessionId, ApprovalInput input)
-    {
-        if (!Can(ctx, "SESSION.APPROVE", "SESSION.MANAGE")) return PermissionExtensions.ForbiddenArabic();
-        await using var conn = db.CreateConnection();
-        await conn.OpenAsync();
-        await using var tx = await conn.BeginTransactionAsync();
-        try
-        {
-            var session = await OneAsync(conn, (SqlTransaction)tx, @"
-SELECT ds.DialysisSessionID, ds.PatientID, ds.MachineID, ds.SessionStatusID, ds.SessionNo, st.StatusCode
-FROM dialysis.DialysisSessions ds
-LEFT JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID=ds.SessionStatusID
-WHERE ds.DialysisSessionID=@ID;", ("@ID", sessionId));
-            if (session.Count == 0) return Results.NotFound(new { success = false, message = "الجلسة غير موجودة" });
-            var statusCode = Convert.ToString(session["statusCode"]);
-            if (!string.Equals(statusCode, "OPEN", StringComparison.OrdinalIgnoreCase)) return Bad("لا يمكن إنهاء الجلسة إلا إذا كانت مفتوحة. الجلسات غير النشطة أو الغياب أو الملغاة أو المنتهية لا تقبل الإنهاء.");
-
-            var affected = await ExecAsync(conn, (SqlTransaction)tx, @"
-UPDATE dialysis.DialysisSessions
-SET SessionStatusID=(SELECT TOP 1 SessionStatusID FROM ref.DialysisSessionStatuses WHERE StatusCode=N'APPROVED'),
-    AttendanceStatusID=(SELECT TOP 1 AttendanceStatusID FROM ref.PatientAttendanceStatuses WHERE StatusCode=N'COMPLETED'),
-    ActualEndTime=COALESCE(ActualEndTime, SYSDATETIME()),
-    ApprovedAt=COALESCE(ApprovedAt, SYSDATETIME()),
-    ApprovedByDoctorID=COALESCE(ApprovedByDoctorID, @StaffID),
-    ClosedAt=SYSDATETIME(),
-    ClosedByUserID=@UserID,
-    SessionNotes=COALESCE(NULLIF(@Notes, N''), SessionNotes)
-WHERE DialysisSessionID=@ID
-  AND SessionStatusID=(SELECT TOP 1 SessionStatusID FROM ref.DialysisSessionStatuses WHERE StatusCode=N'OPEN');",
-                ("@ID", sessionId), ("@StaffID", StaffId(ctx) == 0 ? null : StaffId(ctx)), ("@UserID", UserId(ctx)), ("@Notes", input.Notes));
-            if (affected == 0) return Bad("تعذر إنهاء الجلسة لأنها لم تعد مفتوحة");
-
-            await ExecAsync(conn, (SqlTransaction)tx, @"
-UPDATE dialysis.PatientDailyAttendance
-SET AttendanceStatusCode=N'COMPLETED',
-    DialysisSessionID=@SessionID,
-    AttendanceNote=COALESCE(NULLIF(@Notes, N''), AttendanceNote),
-    UpdatedAt=SYSDATETIME(),
-    UpdatedByUserID=@UserID
-WHERE PatientID=@PatientID
-  AND AttendanceDate=(SELECT CONVERT(date, SessionDate) FROM dialysis.DialysisSessions WHERE DialysisSessionID=@SessionID);
-
-UPDATE logu
-SET ReleasedAt=COALESCE(ReleasedAt, SYSDATETIME()),
-    ReleasedByUserID=COALESCE(ReleasedByUserID, @UserID),
-    StatusAfterSessionID=1,
-    Notes=COALESCE(logu.Notes + N' - ', N'') + N'تحرير الجهاز بعد إنهاء الجلسة'
-FROM dialysis.MachineUsageLogs logu
-WHERE logu.DialysisSessionID=@SessionID AND logu.ReleasedAt IS NULL;
-
-UPDATE m
-SET DeviceStatusID=1,
-    UpdatedAt=SYSDATETIME(),
-    UpdatedByUserID=@UserID
-FROM dialysis.DialysisMachines m
-INNER JOIN dialysis.DialysisSessions ds ON ds.MachineID=m.MachineID
-WHERE ds.DialysisSessionID=@SessionID AND m.DeviceStatusID=2;",
-                ("@SessionID", sessionId), ("@PatientID", session["patientID"]), ("@UserID", UserId(ctx)), ("@Notes", input.Notes));
-
-            await RecalculateSessionCostCoreAsync(conn, (SqlTransaction)tx, sessionId);
-            await AuditWriter.WriteAsync(conn, ctx, "SESSION_COMPLETE", "dialysis.DialysisSessions", sessionId.ToString(), "مفتوحة", input.Notes ?? "إنهاء واعتماد الجلسة", (SqlTransaction)tx);
-            await tx.CommitAsync();
-            return Results.Ok(new { success = true, message = "تم إنهاء الجلسة واعتمادها وقفلها وتحرير الجهاز واحتساب التكلفة" });
-        }
-        catch
-        {
-            await tx.RollbackAsync();
-            throw;
-        }
-    }
+    // Kept for older screens and integrations: "complete" is the doctor's approval (see SessionLifecycle).
+    private static Task<IResult> CompleteSessionAsync(HttpContext ctx, Db db, long sessionId, ApprovalInput input) =>
+        SessionLifecycle.ApproveAsync(ctx, db, sessionId, input.Notes, RecalculateSessionCostCoreAsync);
 
     private static async Task<IResult> CreateSessionDirectIssueAsync(HttpContext ctx, Db db, long sessionId, SessionDirectIssueInput input)
     {
@@ -883,8 +816,9 @@ SELECT ds.DialysisSessionID, ds.SessionNo, ds.SessionDate, ds.ActualStartTime,
        p.PatientID, p.MedicalRecordNo, p.FullNameAr AS PatientName,
        doc.FullNameAr AS DoctorName, sh.ShiftNameAr, tg.GroupNameAr, m.MachineCode,
        DATEDIFF(day, ds.SessionDate, CONVERT(date, GETDATE())) AS DaysOverdue,
-       x.ReadingCount, x.MedicationCount, x.LabOrderCount, x.IssueCount, x.ComplicationCount,
-       CASE WHEN x.ReadingCount + x.MedicationCount + x.LabOrderCount + x.IssueCount + x.ComplicationCount = 0
+       x.ReadingCount, x.MedicationCount, x.LabOrderCount, x.IssueCount, x.ComplicationCount, st.StatusCode,
+       CASE WHEN st.StatusCode = N'OPEN'
+             AND x.ReadingCount + x.MedicationCount + x.LabOrderCount + x.IssueCount + x.ComplicationCount = 0
             THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS IsEmpty
 FROM dialysis.DialysisSessions ds
 INNER JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID=ds.SessionStatusID
@@ -901,7 +835,8 @@ CROSS APPLY (
         (SELECT COUNT(*) FROM inventory.IssueVouchers iv WHERE iv.DialysisSessionID=ds.DialysisSessionID) AS IssueCount,
         (SELECT COUNT(*) FROM dialysis.SessionComplications c WHERE c.DialysisSessionID=ds.DialysisSessionID) AS ComplicationCount
 ) x
-WHERE st.StatusCode=N'OPEN'
+-- Still open, or ended by the nurse but never approved, after the day they were scheduled for.
+WHERE st.StatusCode IN (N'OPEN', N'WAITING_DOCTOR_APPROVAL')
   AND ds.SessionDate < CONVERT(date, GETDATE())";
 
     private static async Task<IResult> GetOverdueOpenSessionsAsync(HttpContext ctx, Db db)
@@ -2105,7 +2040,7 @@ VALUES (@PatientID, @InfectionTypeID, CONVERT(date, GETDATE()), N'Positive/Manua
         catch { await tx.RollbackAsync(); throw; }
     }
 
-    private static async Task RecalculateSessionCostCoreAsync(SqlConnection conn, SqlTransaction tx, long sessionId)
+    internal static async Task RecalculateSessionCostCoreAsync(SqlConnection conn, SqlTransaction tx, long sessionId)
     {
         var session = await OneAsync(conn, tx, @"
 SELECT ds.DialysisSessionID, ds.PatientID, ds.ResponsibleDoctorID, ds.TreatmentGroupID, ds.MachineID, ds.SessionDate

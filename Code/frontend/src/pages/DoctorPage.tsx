@@ -38,7 +38,7 @@ function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: Auth
 
   const approve = (sessionId: number) => {
     if (!confirm('إنهاء واعتماد هذه الجلسة؟ بعد الاعتماد تصبح للقراءة فقط.')) return
-    run(`s${sessionId}`, 'تم اعتماد الجلسة وقفلها', () => api(`/api/enterprise/sessions/${sessionId}/complete`, { method: 'POST', body: JSON.stringify({ notes: 'اعتماد من قائمة ينتظر قرارك' }) }, auth.token))
+    run(`s${sessionId}`, 'تم اعتماد الجلسة وقفلها', () => api(`/api/sessions/${sessionId}/approve`, { method: 'POST', body: JSON.stringify({ notes: 'اعتماد من قائمة ينتظر قرارك' }) }, auth.token))
   }
   const acknowledge = (notificationId: number) =>
     run(`c${notificationId}`, 'تم تأكيد مراجعة النتيجة الحرجة', () => api(`/api/enterprise/lab/critical/${notificationId}/ack`, { method: 'POST', body: JSON.stringify({ notes: 'مراجعة الطبيب' }) }, auth.token))
@@ -74,7 +74,10 @@ function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: Auth
             return (
               <div key={`s${id}`} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-3">
                 <div>
-                  <span className="ml-2 rounded-full bg-amber-500 px-2 py-0.5 text-xs font-black text-white">جلسة مفتوحة</span><b>{rowText(row, 'patientName')}</b>
+                  {rowText(row, 'statusCode') === 'WAITING_DOCTOR_APPROVAL'
+                    ? <span className="ml-2 rounded-full bg-rose-600 px-2 py-0.5 text-xs font-black text-white">أنهاها التمريض — بانتظار اعتمادك</span>
+                    : <span className="ml-2 rounded-full bg-amber-500 px-2 py-0.5 text-xs font-black text-white">جلسة جارية</span>}
+                  <b>{rowText(row, 'patientName')}</b>
                   <span className="block text-xs font-bold text-amber-800">{rowText(row, 'sessionNo')} — قراءات {readings}{Number(row.complicationCount ?? 0) > 0 ? ` — مضاعفات ${rowText(row, 'complicationCount')}` : ''}{row.elapsedMinutes != null ? ` — منذ ${rowText(row, 'elapsedMinutes')} دقيقة` : ''}</span>
                 </div>
                 <div className="flex gap-2">
@@ -180,7 +183,7 @@ export function DoctorClinicalWorkspacePage({
     setMessage('')
     setError('')
     try {
-      await api(`/api/enterprise/sessions/${sessionId}/complete`, { method: 'POST', body: JSON.stringify({ notes: 'اعتماد من شاشة الطبيب' }) }, auth.token)
+      await api(`/api/sessions/${sessionId}/approve`, { method: 'POST', body: JSON.stringify({ notes: 'اعتماد من شاشة الطبيب' }) }, auth.token)
       setMessage('تم اعتماد الجلسة وقفلها واحتساب التكلفة وتحرير الجهاز.')
       if (selectedPatientId) {
         setClinical(await api<DoctorClinicalDashboard>(`/api/doctor/patients/${selectedPatientId}/clinical-dashboard`, {}, auth.token))
@@ -564,7 +567,7 @@ function DoctorAlertsAndActions({
         <DoctorAction label="وصفة علاجية" onClick={() => setActionForm({ ...actionForm, actionType: 'PRESCRIPTION', details: '' })} disabled={!isOpen} />
         <DoctorAction label="طلب أشعة" onClick={() => setActionForm({ ...actionForm, actionType: 'RADIOLOGY', details: '' })} disabled={!isOpen} />
         <DoctorAction label="طلب استشارة" onClick={() => setActionForm({ ...actionForm, actionType: 'CONSULTATION', details: '' })} disabled={!isOpen} />
-        <DoctorAction label="اعتماد الجلسة" onClick={() => data.currentSession && onApproveSession(data.currentSession.dialysisSessionId)} disabled={!isOpen} />
+        <DoctorAction label="اعتماد الجلسة" onClick={() => data.currentSession && onApproveSession(data.currentSession.dialysisSessionId)} disabled={!isOpen && !session?.isAwaitingApproval} />
       </div>
       <form className="mt-5 grid gap-3 rounded-2xl border border-slate-100 bg-slate-50 p-3" onSubmit={submitAction}>
         <h4 className="font-black">قرار أو أمر طبي مرتبط بالجلسة</h4>

@@ -21,6 +21,7 @@ public static class SessionEndpoints
         group.MapPost("/", CreateAsync);
         group.MapPut("/{id:long}", UpdateAsync);
         group.MapDelete("/{id:long}", CancelAsync);
+        group.MapPost("/{id:long}/end", EndAsync);
         group.MapPost("/{id:long}/approve", ApproveAsync);
         group.MapPost("/{id:long}/reopen", ReopenAsync);
 
@@ -238,22 +239,83 @@ ORDER BY CreatedAt DESC;", ("@ID", id))
         try
         {
             var userId = GetUserId(ctx);
+            // An extra or emergency session outside the group schedule: same checks as opening from attendance.
+            var refusal = await CheckExtraSessionAllowedAsync(conn, (SqlTransaction)tx, request.PatientId);
+            if (refusal is not null)
+            {
+                await tx.RollbackAsync();
+                return Results.BadRequest(new { success = false, message = refusal });
+            }
             if (request.MachineId.HasValue) await EnsureMachineAvailableAsync(conn, (SqlTransaction)tx, request.MachineId.Value);
             var prescriptionId = await InsertPrescriptionAsync(conn, (SqlTransaction)tx, request, userId);
             var sessionId = await InsertSessionAsync(conn, (SqlTransaction)tx, request, prescriptionId, userId);
+            await RecordExtraSessionAttendanceAsync(conn, (SqlTransaction)tx, sessionId, request, userId);
             if (request.MachineId.HasValue) await OccupyMachineAsync(conn, (SqlTransaction)tx, request.MachineId.Value, sessionId, request, userId);
             await EnsurePrimaryDoctorAssignmentAsync(conn, (SqlTransaction)tx, request.PatientId, request.ResponsibleDoctorId!.Value, userId);
             await ReplaceMedicationsAsync(conn, (SqlTransaction)tx, sessionId, request.Medications, userId);
             await CreateSessionInventoryIssueAsync(conn, (SqlTransaction)tx, sessionId, request, userId);
             await ReplaceReadingsAsync(conn, (SqlTransaction)tx, sessionId, request.Readings, userId);
+            await AuditWriter.WriteAsync(conn, ctx, "SESSION_EXTRA_OPEN", "dialysis.DialysisSessions", sessionId.ToString(), null, "جلسة إضافية/طارئة خارج الجدول", (SqlTransaction)tx);
             await tx.CommitAsync();
-            return Results.Created($"/api/sessions/{sessionId}", new { success = true, message = "تم إنشاء ملف الجلسة", data = new { dialysisSessionId = sessionId } });
+            return Results.Created($"/api/sessions/{sessionId}", new { success = true, message = "تم فتح جلسة إضافية/طارئة وتسجيل حضور المريض", data = new { dialysisSessionId = sessionId } });
         }
         catch
         {
             await tx.RollbackAsync();
             throw;
         }
+    }
+
+    // Same rules as opening from daily attendance: the patient is under treatment and has no other active session.
+    private static async Task<string?> CheckExtraSessionAllowedAsync(SqlConnection conn, SqlTransaction tx, int patientId)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = @"
+SELECT
+    (SELECT COUNT(*) FROM core.Patients WHERE PatientID = @PatientID AND PatientStatusID IN (1, 5, 6, 8)) AS UnderTreatment,
+    (SELECT COUNT(*) FROM dialysis.DialysisSessions ds WITH (UPDLOCK)
+       INNER JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID = ds.SessionStatusID
+     WHERE ds.PatientID = @PatientID AND st.StatusCode IN (N'IN_PROGRESS', N'OPEN', N'WAITING_DOCTOR_APPROVAL')) AS ActiveSessions;";
+        cmd.Parameters.AddWithValue("@PatientID", patientId);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        await reader.ReadAsync();
+        if (reader.GetInt32(0) == 0) return "لا يمكن فتح جلسة لمريض غير موجود أو موقوف العلاج أو متوفى أو محول.";
+        if (reader.GetInt32(1) > 0) return "لهذا المريض جلسة مفتوحة أو بانتظار الاعتماد. أنهِ تلك الجلسة أو ألغِها قبل فتح جلسة أخرى.";
+        return null;
+    }
+
+    // Marks the session as an emergency/extra attendance and links it to the day's attendance record.
+    private static async Task RecordExtraSessionAttendanceAsync(SqlConnection conn, SqlTransaction tx, long sessionId, SaveSessionRequest request, int userId)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = @"
+UPDATE dialysis.DialysisSessions
+SET AttendanceStatusID = (SELECT TOP 1 AttendanceStatusID FROM ref.PatientAttendanceStatuses WHERE StatusCode = N'EMERGENCY'),
+    ActualStartTime = CASE WHEN SessionDate = CONVERT(date, GETDATE()) THEN COALESCE(ActualStartTime, SYSDATETIME()) ELSE ActualStartTime END
+WHERE DialysisSessionID = @SessionID;
+
+DECLARE @GroupID INT = COALESCE(@RequestGroupID, (SELECT CurrentTreatmentGroupID FROM core.Patients WHERE PatientID = @PatientID));
+IF EXISTS (SELECT 1 FROM dialysis.PatientDailyAttendance WHERE AttendanceDate = CONVERT(date, @SessionDate) AND PatientID = @PatientID)
+    UPDATE dialysis.PatientDailyAttendance
+    SET AttendanceStatusCode = N'PRESENT', DialysisSessionID = @SessionID, AttendanceNote = N'جلسة إضافية/طارئة',
+        MarkedAt = SYSDATETIME(), MarkedByUserID = @UserID, UpdatedAt = SYSDATETIME(), UpdatedByUserID = @UserID
+    WHERE AttendanceDate = CONVERT(date, @SessionDate) AND PatientID = @PatientID;
+ELSE IF @GroupID IS NOT NULL
+    INSERT INTO dialysis.PatientDailyAttendance
+        (AttendanceDate, PatientID, TreatmentGroupID, DoctorStaffID, ShiftTypeID, AttendanceStatusCode, DialysisSessionID,
+         AttendanceNote, MarkedAt, MarkedByUserID, CreatedByUserID)
+    VALUES (CONVERT(date, @SessionDate), @PatientID, @GroupID, @DoctorID, @ShiftTypeID, N'PRESENT', @SessionID,
+            N'جلسة إضافية/طارئة', SYSDATETIME(), @UserID, @UserID);";
+        cmd.Parameters.AddWithValue("@SessionID", sessionId);
+        cmd.Parameters.AddWithValue("@PatientID", request.PatientId);
+        cmd.Parameters.AddWithValue("@SessionDate", request.SessionDate.ToDateTime(TimeOnly.MinValue));
+        cmd.Parameters.AddWithValue("@RequestGroupID", request.TreatmentGroupId is > 0 ? request.TreatmentGroupId.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("@DoctorID", request.ResponsibleDoctorId is > 0 ? request.ResponsibleDoctorId.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("@ShiftTypeID", request.ShiftTypeId is > 0 ? request.ShiftTypeId.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("@UserID", userId);
+        await cmd.ExecuteNonQueryAsync();
     }
 
     private static async Task<IResult> UpdateAsync(HttpContext ctx, Db db, long id, SaveSessionRequest request)
@@ -337,100 +399,18 @@ ORDER BY CreatedAt DESC;", ("@ID", id))
         }
     }
 
-    private static async Task<IResult> CancelAsync(HttpContext ctx, Db db, long id)
-    {
-        if (!ctx.User.HasPermission("SESSION.MANAGE")) return PermissionExtensions.ForbiddenArabic();
+    // State changes live in SessionLifecycle so these routes and /api/enterprise behave identically.
+    private static Task<IResult> CancelAsync(HttpContext ctx, Db db, long id) =>
+        SessionLifecycle.CancelAsync(ctx, db, id, null);
 
-        await using var conn = db.CreateConnection();
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-UPDATE dialysis.DialysisSessions
-SET SessionStatusID = (SELECT TOP 1 SessionStatusID FROM ref.DialysisSessionStatuses WHERE StatusCode=N'CANCELLED'),
-    ClosedAt = SYSDATETIME(),
-    ClosedByUserID = @UserID
-WHERE DialysisSessionID = @ID
-  AND SessionStatusID IN (SELECT SessionStatusID FROM ref.DialysisSessionStatuses WHERE StatusCode IN (N'PLANNED', N'OPEN'));";
-        cmd.Parameters.AddWithValue("@ID", id);
-        cmd.Parameters.AddWithValue("@UserID", GetUserId(ctx));
-        var affected = await cmd.ExecuteNonQueryAsync();
-        if (affected == 0)
-        {
-            await using var exists = conn.CreateCommand();
-            exists.CommandText = "SELECT COUNT(*) FROM dialysis.DialysisSessions WHERE DialysisSessionID = @ID;";
-            exists.Parameters.AddWithValue("@ID", id);
-            return Convert.ToInt32(await exists.ExecuteScalarAsync()) == 0
-                ? Results.NotFound(new { success = false, message = "ملف الجلسة غير موجود" })
-                : Results.BadRequest(new { success = false, message = "لا يمكن إلغاء جلسة معتمدة أو منتهية أو مسجلة غياب. للتعديل استخدم الرجوع عن الاعتماد أولًا." });
-        }
-        await ReleaseMachineForSessionAsync(conn, null, id, GetUserId(ctx), "SESSION_CANCEL");
-        await AuditWriter.WriteAsync(conn, ctx, "SESSION_CANCEL", "dialysis.DialysisSessions", id.ToString(), null, "إلغاء الجلسة");
-        return Results.Ok(new { success = true, message = "تم إلغاء الجلسة" });
-    }
+    private static Task<IResult> EndAsync(HttpContext ctx, Db db, long id, SessionTransitionRequest? request) =>
+        SessionLifecycle.EndAsync(ctx, db, id, request?.Notes);
 
-    private static async Task<IResult> ApproveAsync(HttpContext ctx, Db db, long id)
-    {
-        if (!ctx.User.HasPermission("SESSION.APPROVE")) return PermissionExtensions.ForbiddenArabic();
+    private static Task<IResult> ApproveAsync(HttpContext ctx, Db db, long id, SessionTransitionRequest? request) =>
+        SessionLifecycle.ApproveAsync(ctx, db, id, request?.Notes, EnterpriseEndpoints.RecalculateSessionCostCoreAsync);
 
-        await using var conn = db.CreateConnection();
-        await conn.OpenAsync();
-        if (!await CanApproveSessionAsync(conn, ctx, id)) return PermissionExtensions.ForbiddenArabic();
-
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-UPDATE dialysis.DialysisSessions
-SET SessionStatusID = (SELECT TOP 1 SessionStatusID FROM ref.DialysisSessionStatuses WHERE StatusCode=N'APPROVED'),
-    ApprovedAt = SYSDATETIME(),
-    ApprovedByDoctorID = @StaffID,
-    ActualEndTime = COALESCE(ActualEndTime, SYSDATETIME()),
-    AttendanceStatusID = (SELECT TOP 1 AttendanceStatusID FROM ref.PatientAttendanceStatuses WHERE StatusCode=N'COMPLETED'),
-    ClosedAt = SYSDATETIME(),
-    ClosedByUserID = @UserID
-WHERE DialysisSessionID = @ID
-  AND SessionStatusID = (SELECT TOP 1 SessionStatusID FROM ref.DialysisSessionStatuses WHERE StatusCode=N'OPEN');";
-        cmd.Parameters.AddWithValue("@ID", id);
-        cmd.Parameters.AddWithValue("@StaffID", GetStaffId(ctx) == 0 ? DBNull.Value : GetStaffId(ctx));
-        cmd.Parameters.AddWithValue("@UserID", GetUserId(ctx));
-        var affected = await cmd.ExecuteNonQueryAsync();
-        if (affected == 0) return Results.BadRequest(new { success = false, message = "الجلسة معتمدة مسبقا أو غير موجودة" });
-        await ReleaseMachineForSessionAsync(conn, null, id, GetUserId(ctx), "SESSION_APPROVE");
-        await AuditWriter.WriteAsync(conn, ctx, "SESSION_APPROVE", "dialysis.DialysisSessions", id.ToString(), null, "اعتماد وإغلاق الجلسة");
-        return affected == 0
-            ? Results.BadRequest(new { success = false, message = "الجلسة معتمدة مسبقا أو غير موجودة" })
-            : Results.Ok(new { success = true, message = "تم اعتماد الجلسة وإغلاقها" });
-    }
-
-    private static async Task<IResult> ReopenAsync(HttpContext ctx, Db db, long id, ReopenSessionRequest request)
-    {
-        if (!ctx.User.HasPermission("SESSION.APPROVE")) return PermissionExtensions.ForbiddenArabic();
-        if (string.IsNullOrWhiteSpace(request.Reason))
-            return Results.BadRequest(new { success = false, message = "سبب الرجوع عن الاعتماد مطلوب" });
-
-        await using var conn = db.CreateConnection();
-        await conn.OpenAsync();
-        if (!await CanApproveSessionAsync(conn, ctx, id)) return PermissionExtensions.ForbiddenArabic();
-
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-UPDATE dialysis.DialysisSessions
-SET SessionStatusID = (SELECT TOP 1 SessionStatusID FROM ref.DialysisSessionStatuses WHERE StatusCode=N'OPEN'),
-    ApprovalRevokedAt = SYSDATETIME(),
-    ApprovalRevokedByUserID = @UserID,
-    ApprovalRevocationReason = @Reason,
-    ClosedAt = NULL,
-    ClosedByUserID = NULL
-WHERE DialysisSessionID = @ID
-  AND SessionStatusID = (SELECT TOP 1 SessionStatusID FROM ref.DialysisSessionStatuses WHERE StatusCode=N'APPROVED');";
-        cmd.Parameters.AddWithValue("@ID", id);
-        cmd.Parameters.AddWithValue("@UserID", GetUserId(ctx));
-        cmd.Parameters.AddWithValue("@Reason", request.Reason.Trim());
-        var affected = await cmd.ExecuteNonQueryAsync();
-        if (affected == 0) return Results.BadRequest(new { success = false, message = "لا توجد جلسة معتمدة للرجوع عنها" });
-        await AuditWriter.WriteAsync(conn, ctx, "SESSION_APPROVAL_REVOKE", "dialysis.DialysisSessions", id.ToString(), "معتمدة", request.Reason.Trim());
-        return affected == 0
-            ? Results.BadRequest(new { success = false, message = "لا توجد جلسة معتمدة للرجوع عنها" })
-            : Results.Ok(new { success = true, message = "تم الرجوع عن الاعتماد وأصبحت الجلسة قابلة للتعديل" });
-    }
+    private static Task<IResult> ReopenAsync(HttpContext ctx, Db db, long id, ReopenSessionRequest request) =>
+        SessionLifecycle.ReopenAsync(ctx, db, id, request.Reason);
 
     private static IResult? Validate(SaveSessionRequest request)
     {
@@ -1116,54 +1096,8 @@ END;";
         await log.ExecuteNonQueryAsync();
     }
 
-    private static async Task ReleaseMachineForSessionAsync(SqlConnection conn, SqlTransaction? tx, long sessionId, int? userId, string note)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = @"
-DECLARE @MachineID INT;
-SELECT @MachineID = MachineID FROM dialysis.DialysisSessions WHERE DialysisSessionID = @SessionID;
-
-IF @MachineID IS NOT NULL
-BEGIN
-    UPDATE dialysis.MachineUsageLogs
-    SET ReleasedAt = ISNULL(ReleasedAt, SYSDATETIME()),
-        ReleasedByUserID = COALESCE(@UserID, ReleasedByUserID),
-        StatusAfterSessionID = 1,
-        Notes = COALESCE(Notes + N' - ', N'') + @Note
-    WHERE DialysisSessionID = @SessionID
-      AND MachineID = @MachineID
-      AND ReleasedAt IS NULL;
-
-    UPDATE dialysis.DialysisMachines
-    SET DeviceStatusID = 1,
-        UpdatedAt = SYSDATETIME(),
-        UpdatedByUserID = COALESCE(@UserID, UpdatedByUserID)
-    WHERE MachineID = @MachineID;
-END;";
-        cmd.Parameters.AddWithValue("@SessionID", sessionId);
-        cmd.Parameters.AddWithValue("@UserID", userId.HasValue && userId.Value > 0 ? userId.Value : DBNull.Value);
-        cmd.Parameters.AddWithValue("@Note", note);
-        await cmd.ExecuteNonQueryAsync();
-    }
-
-    private static async Task<bool> CanApproveSessionAsync(SqlConnection conn, HttpContext ctx, long sessionId)
-    {
-        if (ctx.User.IsInRole("ADMIN") || ctx.User.IsInRole("MANAGEMENT") || ctx.User.HasPermission("PATIENT.VIEW.ALL")) return true;
-        var staffId = GetStaffId(ctx);
-        if (staffId == 0) return false;
-
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-SELECT COUNT(1)
-FROM dialysis.DialysisSessions ds
-LEFT JOIN dialysis.TreatmentGroups tg ON tg.TreatmentGroupID = ds.TreatmentGroupID
-WHERE ds.DialysisSessionID = @ID
-  AND (ds.ResponsibleDoctorID = @StaffID OR tg.SupervisingDoctorID = @StaffID);";
-        cmd.Parameters.AddWithValue("@ID", sessionId);
-        cmd.Parameters.AddWithValue("@StaffID", staffId);
-        return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
-    }
+    private static Task ReleaseMachineForSessionAsync(SqlConnection conn, SqlTransaction? tx, long sessionId, int? userId, string note) =>
+        SessionLifecycle.ReleaseMachineAsync(conn, tx, sessionId, userId, note);
 
     private static async Task<IReadOnlyCollection<Dictionary<string, object?>>> ReadRowsAsync(SqlCommand cmd)
     {

@@ -142,7 +142,7 @@ export function OverdueOpenSessionsPanel({ auth, onSessionEdit, onChanged }: { a
                     <td className="p-2 font-bold">{row.patientName}<small className="block text-slate-500">{row.medicalRecordNo} — {row.sessionNo}</small></td>
                     <td className="p-2">{row.doctorName || '-'}</td>
                     <td className="p-2">{row.shiftNameAr || '-'}<small className="block text-slate-500">{row.groupNameAr || ''}</small></td>
-                    <td className={`p-2 font-bold ${row.isEmpty ? 'text-slate-500' : 'text-amber-700'}`}>{contentOf(row)}</td>
+                    <td className={`p-2 font-bold ${row.isEmpty ? 'text-slate-500' : 'text-amber-700'}`}>{row.statusCode === 'WAITING_DOCTOR_APPROVAL' ? 'بانتظار اعتماد الطبيب — ' : ''}{contentOf(row)}</td>
                     <td className="p-2">
                       {onSessionEdit && <button type="button" className="rounded-xl bg-sky-50 px-3 py-1 text-xs font-black text-sky-700" onClick={() => onSessionEdit(row.dialysisSessionID)}>فتح الجلسة</button>}
                     </td>

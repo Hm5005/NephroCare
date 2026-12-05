@@ -114,7 +114,8 @@ public sealed record DoctorClinicalSession(
     decimal? TemperatureC,
     int? Vp,
     IReadOnlyCollection<DoctorClinicalReading> Readings,
-    IReadOnlyCollection<DoctorClinicalMedication> Medications);
+    IReadOnlyCollection<DoctorClinicalMedication> Medications,
+    bool IsAwaitingApproval = false);
 
 public sealed record DoctorClinicalReading(
     string? ReadingTime,
