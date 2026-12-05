@@ -17,10 +17,14 @@ param(
     [string] $Database = "NephroCareSys",
     [string] $LoginName = "nephrocare_app",
     [switch] $WindowsAuth,
-    [string] $ApiFolder = (Join-Path $PSScriptRoot "..\NephroCare.Api")
+    [string] $ApiFolder
 )
 
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty in parameter defaults when run with -File,
+# so the script's own folder is resolved here instead.
+$scriptFolder = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $ApiFolder) { $ApiFolder = Join-Path $scriptFolder "..\NephroCare.Api" }
 
 function Read-Plain([string] $prompt) {
     $secure = Read-Host -AsSecureString $prompt

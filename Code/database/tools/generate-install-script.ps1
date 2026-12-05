@@ -16,10 +16,13 @@ param(
     [string] $Password,
     [switch] $WindowsAuth,
     [string] $SchemaVersion = "032",
-    [string] $OutFile = (Join-Path $PSScriptRoot "..\install\001_full_schema.sql")
+    [string] $OutFile
 )
 
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty in parameter defaults when run with -File.
+$scriptFolder = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $OutFile) { $OutFile = Join-Path $scriptFolder "..\install\001_full_schema.sql" }
 [void][Reflection.Assembly]::LoadWithPartialName("Microsoft.SqlServer.Smo")
 [void][Reflection.Assembly]::LoadWithPartialName("Microsoft.SqlServer.ConnectionInfo")
 

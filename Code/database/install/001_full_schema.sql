@@ -1,6 +1,6 @@
 ﻿/*
   NephroCare - full database for a NEW installation (schema version 032).
-  Generated 2026-12-05 17:46 from [NephroCareSys] by database\tools\generate-install-script.ps1. Do not edit by hand.
+  Generated 2026-12-05 17:54 from [NephroCareSys] by database\tools\generate-install-script.ps1. Do not edit by hand.
 
   How to use:
     1. Create an EMPTY database with the same collation, then run this script inside it:
