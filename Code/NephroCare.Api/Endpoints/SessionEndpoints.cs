@@ -756,48 +756,60 @@ VALUES (@IssueNo, @PatientID, @SessionID, @DoctorID, @GroupID, @LocationID, SYSD
         var issueId = Convert.ToInt64(await head.ExecuteScalarAsync());
 
         decimal inventoryCost = 0;
+        await StockLedger.LockAsync(conn, tx, issueItems.Select(x => (x.InventoryItemId!.Value, locationId)));
         foreach (var item in issueItems)
         {
             var itemId = item.InventoryItemId!.Value;
-            var qty = item.Quantity!.Value;
-            var batchId = await PickFefoBatchAsync(conn, tx, itemId, locationId);
-            var available = await GetAvailableStockAsync(conn, tx, itemId, locationId, batchId);
-            if (available < qty) throw new InvalidOperationException($"الرصيد غير كاف للصنف رقم {itemId}. المتاح {available} والمطلوب {qty}.");
-            var unitCost = await GetBatchCostAsync(conn, tx, batchId) ?? 0;
-            inventoryCost += qty * unitCost;
+            // FEFO across batches (expired excluded); one line and one movement per batch used.
+            foreach (var take in await StockLedger.AllocateAsync(conn, tx, itemId, locationId, item.Quantity!.Value))
+            {
+                var unitCost = take.UnitCost ?? 0;
+                inventoryCost += take.Quantity * unitCost;
 
-            await using var line = conn.CreateCommand();
-            line.Transaction = tx;
-            line.CommandText = @"
+                await using var line = conn.CreateCommand();
+                line.Transaction = tx;
+                line.CommandText = @"
 INSERT INTO inventory.IssueVoucherItems
-(IssueVoucherID, InventoryItemID, InventoryBatchID, DoseText, Quantity, UnitCost, Notes)
+(IssueVoucherID, InventoryItemID, InventoryBatchID, DoseText, Quantity, UnitCost, Notes, BatchNoSnapshot, LotNoSnapshot, ExpiryDateSnapshot)
 OUTPUT INSERTED.IssueVoucherItemID
-VALUES (@IssueID, @ItemID, @BatchID, @DoseText, @Qty, @UnitCost, @Notes);";
-            line.Parameters.AddWithValue("@IssueID", issueId);
-            line.Parameters.AddWithValue("@ItemID", itemId);
-            line.Parameters.AddWithValue("@BatchID", DbValue(batchId));
-            line.Parameters.AddWithValue("@DoseText", DbValue(item.DoseText));
-            line.Parameters.AddWithValue("@Qty", qty);
-            line.Parameters.AddWithValue("@UnitCost", unitCost);
-            line.Parameters.AddWithValue("@Notes", DbValue(item.Notes));
-            var lineId = Convert.ToInt64(await line.ExecuteScalarAsync());
+VALUES (@IssueID, @ItemID, @BatchID, @DoseText, @Qty, @UnitCost, @Notes, @BatchNo, @LotNo, @Expiry);";
+                line.Parameters.AddWithValue("@IssueID", issueId);
+                line.Parameters.AddWithValue("@ItemID", itemId);
+                line.Parameters.AddWithValue("@BatchID", take.BatchId);
+                line.Parameters.AddWithValue("@DoseText", DbValue(item.DoseText));
+                line.Parameters.AddWithValue("@Qty", take.Quantity);
+                line.Parameters.AddWithValue("@UnitCost", unitCost);
+                line.Parameters.AddWithValue("@Notes", DbValue(item.Notes));
+                line.Parameters.AddWithValue("@BatchNo", DbValue(take.BatchNo));
+                line.Parameters.AddWithValue("@LotNo", DbValue(take.LotNo));
+                line.Parameters.AddWithValue("@Expiry", DbValue(take.ExpiryDate));
+                var lineId = Convert.ToInt64(await line.ExecuteScalarAsync());
 
-            await using var movement = conn.CreateCommand();
-            movement.Transaction = tx;
-            movement.CommandText = @"
+                await using var movement = conn.CreateCommand();
+                movement.Transaction = tx;
+                movement.CommandText = @"
 INSERT INTO inventory.StockMovements
 (InventoryItemID, InventoryBatchID, InventoryLocationID, MovementDate, MovementType, QuantityIn, QuantityOut, UnitCost, ReferenceType, ReferenceID, Notes, CreatedByUserID, IssueVoucherID, IssueVoucherItemID)
+OUTPUT INSERTED.StockMovementID
 VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), N'ISSUE', 0, @Qty, @UnitCost, N'DIALYSIS_SESSION', @SessionID, N'صرف تلقائي من الجلسة', @UserID, @IssueID, @LineID);";
-            movement.Parameters.AddWithValue("@ItemID", itemId);
-            movement.Parameters.AddWithValue("@BatchID", DbValue(batchId));
-            movement.Parameters.AddWithValue("@LocationID", locationId);
-            movement.Parameters.AddWithValue("@Qty", qty);
-            movement.Parameters.AddWithValue("@UnitCost", unitCost);
-            movement.Parameters.AddWithValue("@SessionID", sessionId);
-            movement.Parameters.AddWithValue("@UserID", userId);
-            movement.Parameters.AddWithValue("@IssueID", issueId);
-            movement.Parameters.AddWithValue("@LineID", lineId);
-            await movement.ExecuteNonQueryAsync();
+                movement.Parameters.AddWithValue("@ItemID", itemId);
+                movement.Parameters.AddWithValue("@BatchID", take.BatchId);
+                movement.Parameters.AddWithValue("@LocationID", locationId);
+                movement.Parameters.AddWithValue("@Qty", take.Quantity);
+                movement.Parameters.AddWithValue("@UnitCost", unitCost);
+                movement.Parameters.AddWithValue("@SessionID", sessionId);
+                movement.Parameters.AddWithValue("@UserID", userId);
+                movement.Parameters.AddWithValue("@IssueID", issueId);
+                movement.Parameters.AddWithValue("@LineID", lineId);
+                var movementId = Convert.ToInt64(await movement.ExecuteScalarAsync());
+
+                await using var link = conn.CreateCommand();
+                link.Transaction = tx;
+                link.CommandText = "UPDATE inventory.IssueVoucherItems SET StockMovementID=@MovementID WHERE IssueVoucherItemID=@LineID;";
+                link.Parameters.AddWithValue("@MovementID", movementId);
+                link.Parameters.AddWithValue("@LineID", lineId);
+                await link.ExecuteNonQueryAsync();
+            }
         }
 
         await UpdateSessionCostsAsync(conn, tx, sessionId, inventoryCost);
@@ -810,49 +822,6 @@ VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), N'ISSUE', 0, @Qty, @UnitC
         cmd.CommandText = "SELECT TOP 1 InventoryLocationID FROM inventory.InventoryLocations WHERE IsActive = 1 ORDER BY InventoryLocationID;";
         var value = await cmd.ExecuteScalarAsync();
         return value is null or DBNull ? 0 : Convert.ToInt32(value);
-    }
-
-    private static async Task<long?> PickFefoBatchAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = @"
-SELECT TOP 1 sm.InventoryBatchID
-FROM inventory.StockMovements sm
-LEFT JOIN inventory.InventoryBatches b ON b.InventoryBatchID = sm.InventoryBatchID
-WHERE sm.InventoryItemID = @ItemID AND sm.InventoryLocationID = @LocationID AND sm.InventoryBatchID IS NOT NULL
-GROUP BY sm.InventoryBatchID, b.ExpiryDate
-HAVING SUM(sm.QuantityIn - sm.QuantityOut) > 0
-ORDER BY CASE WHEN b.ExpiryDate IS NULL THEN 1 ELSE 0 END, b.ExpiryDate, sm.InventoryBatchID;";
-        cmd.Parameters.AddWithValue("@ItemID", itemId);
-        cmd.Parameters.AddWithValue("@LocationID", locationId);
-        var value = await cmd.ExecuteScalarAsync();
-        return value is null or DBNull ? null : Convert.ToInt64(value);
-    }
-
-    private static async Task<decimal> GetAvailableStockAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId, long? batchId)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = @"
-SELECT ISNULL(SUM(QuantityIn - QuantityOut), 0)
-FROM inventory.StockMovements
-WHERE InventoryItemID = @ItemID AND InventoryLocationID = @LocationID AND (@BatchID IS NULL OR InventoryBatchID = @BatchID);";
-        cmd.Parameters.AddWithValue("@ItemID", itemId);
-        cmd.Parameters.AddWithValue("@LocationID", locationId);
-        cmd.Parameters.AddWithValue("@BatchID", DbValue(batchId));
-        return Convert.ToDecimal(await cmd.ExecuteScalarAsync());
-    }
-
-    private static async Task<decimal?> GetBatchCostAsync(SqlConnection conn, SqlTransaction tx, long? batchId)
-    {
-        if (batchId is null) return null;
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT UnitCost FROM inventory.InventoryBatches WHERE InventoryBatchID = @BatchID;";
-        cmd.Parameters.AddWithValue("@BatchID", batchId.Value);
-        var value = await cmd.ExecuteScalarAsync();
-        return value is null or DBNull ? null : Convert.ToDecimal(value);
     }
 
     private static async Task UpdateSessionCostsAsync(SqlConnection conn, SqlTransaction tx, long sessionId, decimal inventoryCost)

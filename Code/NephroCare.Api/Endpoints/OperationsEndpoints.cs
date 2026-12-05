@@ -28,7 +28,7 @@ public static class OperationsEndpoints
         inventory.MapPut("/items/{id:int}", UpdateInventoryItemAsync);
         inventory.MapDelete("/items/{id:int}", DeleteInventoryItemAsync);
         inventory.MapGet("/audit", GetInventoryAuditLogsAsync);
-        inventory.MapPost("/movements", CreateStockMovementAsync);
+        // No free-form stock movements: stock changes only through an approved document (receipt, issue, return, transfer, adjustment, disposal).
         inventory.MapGet("/receipts", GetPurchaseReceiptsAsync);
         inventory.MapGet("/receipts/{id:long}", GetPurchaseReceiptDetailsAsync);
         inventory.MapPost("/receipts", CreatePurchaseReceiptAsync);
@@ -546,66 +546,6 @@ ORDER BY a.CreatedAt DESC;";
     }
 
 
-    private static async Task<IResult> CreateStockMovementAsync(HttpContext ctx, Db db, StockMovementInput input)
-    {
-        if (!ctx.User.HasPermission("INVENTORY.STOCK")) return PermissionExtensions.ForbiddenArabic();
-        if (input.InventoryItemId <= 0 || input.InventoryLocationId <= 0 || input.Quantity <= 0)
-            return Results.BadRequest(new { success = false, message = "الصنف والموقع والكمية مطلوبة" });
-
-        await using var conn = db.CreateConnection();
-        await conn.OpenAsync();
-        await using var tx = await conn.BeginTransactionAsync();
-        try
-        {
-            var batchId = input.InventoryBatchId;
-            if (batchId is null && !string.IsNullOrWhiteSpace(input.BatchNo))
-                batchId = await EnsureBatchAsync(conn, (SqlTransaction)tx, input);
-
-            await using var cmd = conn.CreateCommand();
-            cmd.Transaction = (SqlTransaction)tx;
-            var isIn = input.MovementType.Equals("IN", StringComparison.OrdinalIgnoreCase)
-                || input.MovementType.Equals("RECEIVE", StringComparison.OrdinalIgnoreCase)
-                || input.MovementType.EndsWith("_IN", StringComparison.OrdinalIgnoreCase)
-                || input.MovementType.Equals("TRANSFER_IN", StringComparison.OrdinalIgnoreCase)
-                || input.MovementType.Equals("RETURN_CUSTOMER", StringComparison.OrdinalIgnoreCase)
-                || input.MovementType.Equals("RETURN_PATIENT", StringComparison.OrdinalIgnoreCase)
-                || input.MovementType.Equals("RETURN_DEPARTMENT", StringComparison.OrdinalIgnoreCase);
-            if (!isIn)
-            {
-                var available = await GetAvailableStockAsync(conn, (SqlTransaction)tx, input.InventoryItemId, input.InventoryLocationId, batchId);
-                if (available < input.Quantity)
-                {
-                    await tx.RollbackAsync();
-                    return Results.BadRequest(new { success = false, message = $"الرصيد غير كاف لتسجيل حركة خروج. المتاح {available} والمطلوب {input.Quantity}." });
-                }
-            }
-            cmd.CommandText = @"
-INSERT INTO inventory.StockMovements
-(InventoryItemID, InventoryBatchID, InventoryLocationID, MovementDate, MovementType, QuantityIn, QuantityOut, UnitCost, ReferenceType, Notes, CreatedByUserID, SupplierID)
-OUTPUT INSERTED.StockMovementID
-VALUES (@InventoryItemID, @InventoryBatchID, @InventoryLocationID, SYSDATETIME(), @MovementType, @QuantityIn, @QuantityOut, @UnitCost, @ReferenceType, @Notes, @UserID, @SupplierID);";
-            Add(cmd, "@InventoryItemID", input.InventoryItemId);
-            Add(cmd, "@InventoryBatchID", batchId);
-            Add(cmd, "@InventoryLocationID", input.InventoryLocationId);
-            Add(cmd, "@MovementType", input.MovementType);
-            Add(cmd, "@QuantityIn", isIn ? input.Quantity : 0);
-            Add(cmd, "@QuantityOut", isIn ? 0 : input.Quantity);
-            Add(cmd, "@UnitCost", input.UnitCost);
-            Add(cmd, "@ReferenceType", input.ReferenceType);
-            Add(cmd, "@Notes", input.Notes);
-            Add(cmd, "@UserID", GetUserId(ctx));
-            Add(cmd, "@SupplierID", input.SupplierId);
-            var id = Convert.ToInt64(await cmd.ExecuteScalarAsync());
-            await tx.CommitAsync();
-            return Results.Ok(new { success = true, message = "تم تسجيل حركة المخزون", data = new { stockMovementId = id } });
-        }
-        catch
-        {
-            await tx.RollbackAsync();
-            throw;
-        }
-    }
-
     private static async Task<IResult> GetPurchaseReceiptsAsync(HttpContext ctx, Db db)
     {
         if (!ctx.User.HasPermission("INVENTORY.RECEIPTS") && !ctx.User.HasPermission("INVENTORY.VIEW")) return PermissionExtensions.ForbiddenArabic();
@@ -716,7 +656,7 @@ VALUES (@ReceiptID, @ItemID, NULL, @Qty, @Cost, @Expiry, @BatchNo, @LotNo, @Manu
         await using var tx = await conn.BeginTransactionAsync();
         try
         {
-            var status = await ScalarAsync<string?>(conn, (SqlTransaction)tx, "SELECT ReceiptStatus FROM inventory.PurchaseReceipts WHERE PurchaseReceiptID=@ID", id);
+            var status = await StockLedger.LockStatusAsync(conn, (SqlTransaction)tx, "inventory.PurchaseReceipts", "ReceiptStatus", "PurchaseReceiptID", id);
             if (status is null) return Results.NotFound(new { success = false, message = "فاتورة التوريد غير موجودة" });
             if (status == "APPROVED") return Results.BadRequest(new { success = false, message = "الفاتورة معتمدة مسبقًا" });
             if (status == "CANCELLED") return Results.BadRequest(new { success = false, message = "لا يمكن اعتماد فاتورة ملغاة" });
@@ -814,7 +754,7 @@ WHERE PurchaseReceiptID=@ID AND ReceiptStatus=N'DRAFT';";
         await using var tx = await conn.BeginTransactionAsync();
         try
         {
-            var status = await ScalarAsync<string?>(conn, (SqlTransaction)tx, "SELECT ReceiptStatus FROM inventory.PurchaseReceipts WHERE PurchaseReceiptID=@ID", id);
+            var status = await StockLedger.LockStatusAsync(conn, (SqlTransaction)tx, "inventory.PurchaseReceipts", "ReceiptStatus", "PurchaseReceiptID", id);
             if (status is null) return Results.NotFound(new { success = false, message = "فاتورة التوريد غير موجودة" });
             if (status != "DRAFT") return Results.BadRequest(new { success = false, message = "لا يمكن تعديل الفاتورة إلا إذا كانت مسودة" });
 
@@ -883,7 +823,7 @@ VALUES (@ReceiptID, @ItemID, NULL, @Qty, @Cost, @Expiry, @BatchNo, @LotNo, @Manu
         await using var tx = await conn.BeginTransactionAsync();
         try
         {
-            var status = await ScalarAsync<string?>(conn, (SqlTransaction)tx, "SELECT ReceiptStatus FROM inventory.PurchaseReceipts WHERE PurchaseReceiptID=@ID", id);
+            var status = await StockLedger.LockStatusAsync(conn, (SqlTransaction)tx, "inventory.PurchaseReceipts", "ReceiptStatus", "PurchaseReceiptID", id);
             if (status is null) return Results.NotFound(new { success = false, message = "فاتورة التوريد غير موجودة" });
             if (status != "DRAFT") return Results.BadRequest(new { success = false, message = "لا يمكن حذف الفاتورة لأنها معتمدة أو ملغاة، الحذف متاح للمسودات فقط" });
 
@@ -1312,10 +1252,11 @@ VALUES (@IssueID, @ItemID, @BatchID, @DoseText, @Qty, @UnitID, @UnitCost, @Notes
 
     private static async Task ApproveIssueVoucherCoreAsync(SqlConnection conn, SqlTransaction tx, HttpContext ctx, long issueId, string? notes)
     {
-        var status = await ScalarAsync<string?>(conn, tx, "SELECT IssueStatus FROM inventory.IssueVouchers WHERE IssueVoucherID=@ID", issueId);
-        if (status is null) throw new InvalidOperationException("فاتورة الصرف غير موجودة");
-        if (status == "APPROVED") throw new InvalidOperationException("فاتورة الصرف معتمدة مسبقًا");
-        if (status == "CANCELLED") throw new InvalidOperationException("لا يمكن اعتماد فاتورة ملغاة");
+        // Row lock: a second approval of the same voucher waits here, then sees APPROVED and stops.
+        var status = await StockLedger.LockStatusAsync(conn, tx, "inventory.IssueVouchers", "IssueStatus", "IssueVoucherID", issueId);
+        if (status is null) throw new BusinessRuleException("فاتورة الصرف غير موجودة");
+        if (status == "APPROVED") throw new BusinessRuleException("فاتورة الصرف معتمدة مسبقًا");
+        if (status == "CANCELLED") throw new BusinessRuleException("لا يمكن اعتماد فاتورة ملغاة");
         var sessionId = await ScalarAsync<long?>(conn, tx, "SELECT DialysisSessionID FROM inventory.IssueVouchers WHERE IssueVoucherID=@ID", issueId);
         if (sessionId.HasValue)
             await EnsureSessionOpenForIssueAsync(conn, tx, sessionId.Value);
@@ -1329,6 +1270,10 @@ INNER JOIN inventory.IssueVoucherItems i ON i.IssueVoucherID = v.IssueVoucherID
 WHERE v.IssueVoucherID = @ID;";
         Add(lines, "@ID", issueId);
         var rows = await ReadRowsAsync(lines);
+        if (rows.Count == 0) throw new BusinessRuleException("لا توجد أصناف في فاتورة الصرف");
+        // Stock lock: nobody else can spend these items in this store until this transaction ends.
+        await StockLedger.LockAsync(conn, tx, rows.Select(r => (Convert.ToInt32(r["inventoryItemID"]), Convert.ToInt32(r["inventoryLocationID"]))));
+
         decimal total = 0;
         foreach (var row in rows)
         {
@@ -1336,46 +1281,51 @@ WHERE v.IssueVoucherID = @ID;";
             var locationId = Convert.ToInt32(row["inventoryLocationID"]);
             var qty = Convert.ToDecimal(row["quantity"]);
             var lineId = Convert.ToInt64(row["issueVoucherItemID"]);
-            var batchId = row["inventoryBatchID"] is null ? await PickIssueBatchAsync(conn, tx, itemId, locationId) : Convert.ToInt64(row["inventoryBatchID"]);
-            if (batchId is null) throw new InvalidOperationException($"لا توجد تشغيلة متاحة للصنف رقم {itemId}.");
-            if (await IsExpiredBatchAsync(conn, tx, batchId.Value)) throw new InvalidOperationException($"لا يسمح بصرف صنف منتهي الصلاحية للصنف رقم {itemId}.");
-            var available = await GetAvailableStockAsync(conn, tx, itemId, locationId, batchId);
-            if (available < qty) throw new InvalidOperationException($"الرصيد غير كاف للصنف رقم {itemId}. المتاح {available} والمطلوب {qty}.");
-            var unitCost = row["unitCost"] is null ? await GetBatchCostAsync(conn, tx, batchId) : Convert.ToDecimal(row["unitCost"]);
-            total += qty * (unitCost ?? 0);
+            var chosenBatch = row["inventoryBatchID"] is null ? (long?)null : Convert.ToInt64(row["inventoryBatchID"]);
+            var presetCost = row["unitCost"] is null ? (decimal?)null : Convert.ToDecimal(row["unitCost"]);
+            // FEFO across as many batches as needed; each extra batch becomes its own line.
+            var takes = await StockLedger.TakeAsync(conn, tx, itemId, locationId, chosenBatch, qty);
+            for (var i = 0; i < takes.Count; i++)
+            {
+                var take = takes[i];
+                var takeLineId = i == 0 ? lineId : await StockLedger.CopyLineAsync(conn, tx, "inventory.IssueVoucherItems", "IssueVoucherItemID", lineId, "Quantity", take.Quantity, take.BatchId);
+                var unitCost = chosenBatch.HasValue && presetCost.HasValue ? presetCost : take.UnitCost;
+                total += take.Quantity * (unitCost ?? 0);
 
-            await using var movement = conn.CreateCommand();
-            movement.Transaction = tx;
-            movement.CommandText = @"
+                await using var movement = conn.CreateCommand();
+                movement.Transaction = tx;
+                movement.CommandText = @"
 INSERT INTO inventory.StockMovements
 (InventoryItemID, InventoryBatchID, InventoryLocationID, MovementDate, MovementType, QuantityIn, QuantityOut, UnitCost, ReferenceType, ReferenceID, Notes, CreatedByUserID, IssueVoucherID, IssueVoucherItemID)
 OUTPUT INSERTED.StockMovementID
 VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), N'ISSUE', 0, @Qty, @UnitCost, N'ISSUE_VOUCHER', @IssueID, @Notes, @UserID, @IssueID, @LineID);";
-            Add(movement, "@ItemID", itemId);
-            Add(movement, "@BatchID", batchId);
-            Add(movement, "@LocationID", locationId);
-            Add(movement, "@Qty", qty);
-            Add(movement, "@UnitCost", unitCost);
-            Add(movement, "@IssueID", issueId);
-            Add(movement, "@LineID", lineId);
-            Add(movement, "@Notes", row["lineNotes"] ?? row["voucherNotes"] ?? notes);
-            Add(movement, "@UserID", GetUserId(ctx));
-            var movementId = Convert.ToInt64(await movement.ExecuteScalarAsync());
+                Add(movement, "@ItemID", itemId);
+                Add(movement, "@BatchID", take.BatchId);
+                Add(movement, "@LocationID", locationId);
+                Add(movement, "@Qty", take.Quantity);
+                Add(movement, "@UnitCost", unitCost);
+                Add(movement, "@IssueID", issueId);
+                Add(movement, "@LineID", takeLineId);
+                Add(movement, "@Notes", row["lineNotes"] ?? row["voucherNotes"] ?? notes);
+                Add(movement, "@UserID", GetUserId(ctx));
+                var movementId = Convert.ToInt64(await movement.ExecuteScalarAsync());
 
-            await using var updateLine = conn.CreateCommand();
-            updateLine.Transaction = tx;
-            updateLine.CommandText = @"
+                await using var updateLine = conn.CreateCommand();
+                updateLine.Transaction = tx;
+                updateLine.CommandText = @"
 UPDATE i
-SET InventoryBatchID=@BatchID, UnitCost=@UnitCost, StockMovementID=@MovementID,
+SET InventoryBatchID=@BatchID, Quantity=@Qty, UnitCost=@UnitCost, StockMovementID=@MovementID,
     BatchNoSnapshot=b.BatchNo, LotNoSnapshot=b.LotNo, ExpiryDateSnapshot=b.ExpiryDate
 FROM inventory.IssueVoucherItems i
 LEFT JOIN inventory.InventoryBatches b ON b.InventoryBatchID=@BatchID
 WHERE i.IssueVoucherItemID=@LineID;";
-            Add(updateLine, "@BatchID", batchId);
-            Add(updateLine, "@UnitCost", unitCost);
-            Add(updateLine, "@MovementID", movementId);
-            Add(updateLine, "@LineID", lineId);
-            await updateLine.ExecuteNonQueryAsync();
+                Add(updateLine, "@BatchID", take.BatchId);
+                Add(updateLine, "@Qty", take.Quantity);
+                Add(updateLine, "@UnitCost", unitCost);
+                Add(updateLine, "@MovementID", movementId);
+                Add(updateLine, "@LineID", takeLineId);
+                await updateLine.ExecuteNonQueryAsync();
+            }
         }
 
         await using var update = conn.CreateCommand();
@@ -1740,12 +1690,12 @@ WHERE MedicationBagID=@ID AND InventoryItemID IS NOT NULL AND Quantity > 0;", id
                 var locationId = row["inventoryLocationID"] is null ? input.InventoryLocationId : Convert.ToInt32(row["inventoryLocationID"]);
                 var qty = Convert.ToDecimal(row["quantity"]);
                 if (locationId <= 0) throw new InvalidOperationException($"يجب تحديد مخزن صالح للصنف رقم {itemId} قبل تجهيز الشنطة.");
-                var batchId = row["inventoryBatchID"] is null ? await PickIssueBatchAsync(conn, (SqlTransaction)tx, itemId, locationId) : Convert.ToInt64(row["inventoryBatchID"]);
-                if (batchId is null) throw new InvalidOperationException($"لا توجد تشغيلة متاحة للصنف رقم {itemId}.");
-                if (await IsExpiredBatchAsync(conn, (SqlTransaction)tx, batchId.Value)) throw new InvalidOperationException($"لا يمكن تجهيز الشنطة بصنف منتهي الصلاحية رقم {itemId}.");
-                var available = await GetAvailableStockAsync(conn, (SqlTransaction)tx, itemId, locationId, batchId);
-                if (available < qty) throw new InvalidOperationException($"الرصيد غير كاف لتجهيز الصنف رقم {itemId}. المتاح {available} والمطلوب {qty}.");
-                var unitCost = await GetBatchCostAsync(conn, (SqlTransaction)tx, batchId);
+                var chosenBatch = row["inventoryBatchID"] is null ? (long?)null : Convert.ToInt64(row["inventoryBatchID"]);
+                await StockLedger.LockAsync(conn, (SqlTransaction)tx, itemId, locationId);
+                // Checks the whole usable balance (FEFO across batches, expired excluded), not just the first batch.
+                var takes = await StockLedger.TakeAsync(conn, (SqlTransaction)tx, itemId, locationId, chosenBatch, qty);
+                long? batchId = takes[0].BatchId;
+                var unitCost = takes[0].UnitCost;
 
                 await using var lineUpdate = conn.CreateCommand();
                 lineUpdate.Transaction = (SqlTransaction)tx;
@@ -2390,60 +2340,6 @@ ORDER BY a.CreatedAt DESC;";
         Add(cmd, "@DisabledReason", input.DisabledReason);
         Add(cmd, "@MaintenanceNotes", input.MaintenanceNotes);
         Add(cmd, "@UserID", userId);
-    }
-
-    private static async Task<long?> PickIssueBatchAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = @"
-SELECT TOP 1 sm.InventoryBatchID
-FROM inventory.StockMovements sm
-LEFT JOIN inventory.InventoryBatches b ON b.InventoryBatchID = sm.InventoryBatchID
-WHERE sm.InventoryItemID = @ItemID AND sm.InventoryLocationID = @LocationID AND sm.InventoryBatchID IS NOT NULL
-GROUP BY sm.InventoryBatchID, b.ExpiryDate
-HAVING SUM(sm.QuantityIn - sm.QuantityOut) > 0
-ORDER BY CASE WHEN b.ExpiryDate IS NULL THEN 1 ELSE 0 END, b.ExpiryDate, sm.InventoryBatchID;";
-        Add(cmd, "@ItemID", itemId);
-        Add(cmd, "@LocationID", locationId);
-        var value = await cmd.ExecuteScalarAsync();
-        return value is null or DBNull ? null : Convert.ToInt64(value);
-    }
-
-    private static async Task<decimal> GetAvailableStockAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId, long? batchId)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = @"
-SELECT ISNULL(SUM(QuantityIn - QuantityOut), 0)
-FROM inventory.StockMovements
-WHERE InventoryItemID = @ItemID
-  AND InventoryLocationID = @LocationID
-  AND (@BatchID IS NULL OR InventoryBatchID = @BatchID);";
-        Add(cmd, "@ItemID", itemId);
-        Add(cmd, "@LocationID", locationId);
-        Add(cmd, "@BatchID", batchId);
-        return Convert.ToDecimal(await cmd.ExecuteScalarAsync());
-    }
-
-    private static async Task<decimal?> GetBatchCostAsync(SqlConnection conn, SqlTransaction tx, long? batchId)
-    {
-        if (batchId is null) return null;
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT UnitCost FROM inventory.InventoryBatches WHERE InventoryBatchID = @BatchID;";
-        Add(cmd, "@BatchID", batchId);
-        var value = await cmd.ExecuteScalarAsync();
-        return value is null or DBNull ? null : Convert.ToDecimal(value);
-    }
-
-    private static async Task<bool> IsExpiredBatchAsync(SqlConnection conn, SqlTransaction tx, long batchId)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT CASE WHEN ExpiryDate IS NOT NULL AND ExpiryDate < CONVERT(date, GETDATE()) THEN 1 ELSE 0 END FROM inventory.InventoryBatches WHERE InventoryBatchID=@BatchID;";
-        Add(cmd, "@BatchID", batchId);
-        return Convert.ToInt32(await cmd.ExecuteScalarAsync() ?? 0) == 1;
     }
 
     private static async Task<long> EnsureBatchAsync(SqlConnection conn, SqlTransaction tx, StockMovementInput input)

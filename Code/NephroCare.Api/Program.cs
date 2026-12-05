@@ -98,6 +98,18 @@ app.UseCors("Frontend");
 app.UseAuthentication();
 app.UseAuthorization();
 
+// A broken business rule (short stock, expired batch, document already approved...) is the user's to fix:
+// answer 400 with the Arabic message instead of a server error. Transactions roll back on the way out.
+app.Use(async (ctx, next) =>
+{
+    try { await next(); }
+    catch (NephroCare.Api.Infrastructure.BusinessRuleException ex) when (!ctx.Response.HasStarted)
+    {
+        ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await ctx.Response.WriteAsJsonAsync(new { success = false, message = ex.Message });
+    }
+});
+
 app.MapGet("/api/health", () => Results.Ok(new { success = true, message = "NephroCare API is running" }));
 app.MapAuthEndpoints();
 app.MapDashboardEndpoints();
