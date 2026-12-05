@@ -6,6 +6,7 @@ import { APP_NAME, formatCell, todayInput } from '../lib/shared'
 import type { ApiRow, AuthState, DashboardDrilldown, EnterpriseTab, Page } from '../types'
 import { OfficialReportsPanel } from '../components/OfficialReportsPanel'
 import { columnLabel, isTechnicalColumn, valueLabel } from '../lib/labels'
+import { GroupSelect, PatientPicker, SessionPicker } from '../components/Pickers'
 
 // Daily attendance and stock now live only in their own screens ("مرضى اليوم والجلسات" and "المخازن");
 // the metrics here jump there instead of duplicating them as tabs.
@@ -146,7 +147,7 @@ export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState
                 <div className="rounded-2xl border border-indigo-100 bg-indigo-50 p-4">
                   <h4 className="mb-3 font-black">أرشفة مستند فعلي داخل ملف المريض</h4>
                   <div className="grid gap-2 md:grid-cols-[1fr_1fr_2fr_auto]">
-                    <input className="input" value={archiveUpload.patientId} onChange={(event) => setArchiveUpload({ ...archiveUpload, patientId: event.target.value })} placeholder="PatientID" />
+                    <PatientPicker value={archiveUpload.patientId} onChange={(id) => setArchiveUpload({ ...archiveUpload, patientId: id })} />
                     <select className="input" value={archiveUpload.documentType} onChange={(event) => setArchiveUpload({ ...archiveUpload, documentType: event.target.value })}>
                       <option>مستندات المريض</option>
                       <option>نتائج تحاليل</option>
@@ -175,8 +176,8 @@ export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState
                   <div className="grid gap-2 md:grid-cols-[1fr_1fr_1fr_1fr_auto]">
                     <input className="input" type="date" value={scheduleGeneration.fromDate} onChange={(event) => setScheduleGeneration({ ...scheduleGeneration, fromDate: event.target.value })} />
                     <input className="input" type="date" value={scheduleGeneration.toDate} onChange={(event) => setScheduleGeneration({ ...scheduleGeneration, toDate: event.target.value })} />
-                    <input className="input" value={scheduleGeneration.treatmentGroupId} onChange={(event) => setScheduleGeneration({ ...scheduleGeneration, treatmentGroupId: event.target.value })} placeholder="TreatmentGroupID اختياري" />
-                    <input className="input" value={scheduleGeneration.patientId} onChange={(event) => setScheduleGeneration({ ...scheduleGeneration, patientId: event.target.value })} placeholder="PatientID اختياري" />
+                    <GroupSelect value={scheduleGeneration.treatmentGroupId} onChange={(id) => setScheduleGeneration({ ...scheduleGeneration, treatmentGroupId: id })} />
+                    <PatientPicker value={scheduleGeneration.patientId} onChange={(id) => setScheduleGeneration({ ...scheduleGeneration, patientId: id })} placeholder="مريض محدد (اختياري)" />
                     <button className="btn-primary" onClick={() => runAction('تم توليد الجلسات كغير نشطة حسب خطة العلاج', () => api('/api/enterprise/scheduling/generate-sessions', {
                       method: 'POST',
                       body: JSON.stringify({
@@ -198,7 +199,14 @@ export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState
                 <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4">
                   <h4 className="mb-3 font-black">اعتماد وصفة شهرية وتحويلها إلى شنطة دواء</h4>
                   <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-                    <input className="input" value={monthlyPrescriptionId} onChange={(event) => setMonthlyPrescriptionId(event.target.value)} placeholder="MonthlyMedicationPrescriptionID" />
+                    <select className="input" value={monthlyPrescriptionId} onChange={(event) => setMonthlyPrescriptionId(event.target.value)}>
+                      <option value="">اختر الوصفة الشهرية</option>
+                      {((data?.rows ?? []) as ApiRow[]).filter((row) => !row.convertedToBagID).map((row) => (
+                        <option key={String(row.monthlyMedicationPrescriptionID)} value={String(row.monthlyMedicationPrescriptionID)}>
+                          {String(row.prescriptionNo ?? '')} — {String(row.patientName ?? '')} — {String(row.prescriptionMonth ?? '')}/{String(row.prescriptionYear ?? '')}
+                        </option>
+                      ))}
+                    </select>
                     <button className="btn-primary" onClick={() => runAction('تم تحويل الوصفة إلى شنطة دواء', () => api(`/api/enterprise/pharmacy/monthly-prescriptions/${monthlyPrescriptionId}/approve-to-bag`, { method: 'POST', body: JSON.stringify({ notes: 'اعتماد من شاشة الصيدلية' }) }, auth.token))}>اعتماد وتحويل</button>
                   </div>
                 </div>
@@ -223,7 +231,7 @@ export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState
                 <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
                   <h4 className="mb-3 font-black">إعادة احتساب تكلفة جلسة</h4>
                   <div className="flex flex-col gap-2 sm:flex-row">
-                    <input className="input" value={costSessionId} onChange={(event) => setCostSessionId(event.target.value)} placeholder="رقم الجلسة الداخلي" />
+                    <SessionPicker value={costSessionId} onChange={setCostSessionId} />
                     <button className="btn-primary" onClick={() => runAction('تم احتساب تكلفة الجلسة', () => api(`/api/enterprise/costing/sessions/${costSessionId}/recalculate`, { method: 'POST' }, auth.token))}>احتساب</button>
                   </div>
                 </div>
@@ -266,7 +274,7 @@ function QuickPatientStatusForm({ form, setForm, onSubmit }: { form: { patientId
     <div className="rounded-2xl border border-sky-100 bg-sky-50 p-4">
       <h4 className="mb-3 font-black">تغيير حالة مريض مع اعتماد</h4>
       <div className="grid gap-2 md:grid-cols-[1fr_1fr_2fr_auto]">
-        <input className="input" value={form.patientId} onChange={(event) => setForm({ ...form, patientId: event.target.value })} placeholder="PatientID" />
+        <PatientPicker value={form.patientId} onChange={(id) => setForm({ ...form, patientId: id })} />
         <select className="input" value={form.newStatusId} onChange={(event) => setForm({ ...form, newStatusId: event.target.value })}>
           <option value="5">مستمر بالعلاج</option>
           <option value="6">منتظم</option>
@@ -290,7 +298,7 @@ function QuickInfectionForm({ form, setForm, onSubmit }: { form: { patientId: st
     <div className="rounded-2xl border border-amber-100 bg-amber-50 p-4">
       <h4 className="mb-3 font-black">طلب تغيير حالة العدوى</h4>
       <div className="grid gap-2 md:grid-cols-[1fr_1fr_2fr_auto]">
-        <input className="input" value={form.patientId} onChange={(event) => setForm({ ...form, patientId: event.target.value })} placeholder="PatientID" />
+        <PatientPicker value={form.patientId} onChange={(id) => setForm({ ...form, patientId: id })} />
         <select className="input" value={form.newInfectionTypeId} onChange={(event) => setForm({ ...form, newInfectionTypeId: event.target.value })}>
           <option value="1">سلبي</option>
           <option value="2">HBV Positive</option>

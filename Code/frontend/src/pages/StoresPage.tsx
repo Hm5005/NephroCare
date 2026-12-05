@@ -899,11 +899,20 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
                           </>
                         )}
                         <td className="p-2">
-                          <input className="input py-2 font-mono text-xs" type="number" value={item.inventoryBatchId} onChange={(e) => {
+                          <select className="input py-2 text-xs" value={item.inventoryBatchId} onChange={(e) => {
                             const next = [...voucherItems];
                             next[idx].inventoryBatchId = Number(e.target.value) || '';
                             setVoucherItems(next);
-                          }} placeholder="Batch ID" />
+                          }}>
+                            <option value="">التشغيلة (اختياري)</option>
+                            {(advancedInventory?.stock ?? [])
+                              .filter((batch) => Number(batch.inventoryItemID) === Number(item.inventoryItemId))
+                              .map((batch) => (
+                                <option key={String(batch.inventoryBatchID)} value={String(batch.inventoryBatchID)}>
+                                  {String(batch.batchNo ?? '-')} — ينتهي {String(batch.expiryDate ?? '-').slice(0, 10)} — رصيد {String(batch.currentQty ?? batch.quantityOnHand ?? '-')}
+                                </option>
+                              ))}
+                          </select>
                         </td>
                         <td className="p-2">
                           <input className="input py-2 text-xs" value={item.notes} onChange={(e) => {

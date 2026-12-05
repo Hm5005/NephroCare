@@ -7,6 +7,7 @@ import { formatCell, rowNumber, rowText, todayInput } from '../lib/shared'
 import type { ApiRow, AuthState, PrescriptionForm, SessionDetailsResponse, SessionFormState, SessionListItem, SessionLookupData, SessionMedicationForm, SessionOperationsResponse, SessionReadingForm } from '../types'
 import { askConfirm, askReason } from '../lib/dialogs'
 import { columnLabel, valueLabel } from '../lib/labels'
+import { MachineSelect, PatientPicker, SessionPicker } from '../components/Pickers'
 
 const emptyPrescription: PrescriptionForm = {
   dialysisTimeMinutes: '',
@@ -643,8 +644,8 @@ function QuickOpenSessionForm({ form, setForm, onSubmit }: { form: { patientId: 
     <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4">
       <h4 className="mb-3 font-black">تسجيل حاضر وفتح جلسة فعلية</h4>
       <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-        <input className="input" value={form.patientId} onChange={(event) => setForm({ ...form, patientId: event.target.value })} placeholder="PatientID" />
-        <input className="input" value={form.machineId} onChange={(event) => setForm({ ...form, machineId: event.target.value })} placeholder="MachineID اختياري" />
+        <PatientPicker value={form.patientId} onChange={(id) => setForm({ ...form, patientId: id })} />
+        <MachineSelect value={form.machineId} onChange={(id) => setForm({ ...form, machineId: id })} />
         <button className="btn-primary" onClick={onSubmit}>فتح</button>
       </div>
     </div>
@@ -656,7 +657,7 @@ function QuickComplicationForm({ form, setForm, onSubmit }: { form: { sessionId:
     <div className="rounded-2xl border border-rose-100 bg-rose-50 p-4">
       <h4 className="mb-3 font-black">تسجيل مضاعفة جلسة</h4>
       <div className="grid gap-2 md:grid-cols-[1fr_1fr_2fr_auto]">
-        <input className="input" value={form.sessionId} onChange={(event) => setForm({ ...form, sessionId: event.target.value })} placeholder="SessionID" />
+        <SessionPicker value={form.sessionId} onChange={(id) => setForm({ ...form, sessionId: id })} />
         <select className="input" value={form.complicationTypeId} onChange={(event) => setForm({ ...form, complicationTypeId: event.target.value })}>
           <option value="1">هبوط ضغط</option>
           <option value="2">تشنجات</option>
