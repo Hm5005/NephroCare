@@ -6,6 +6,7 @@ import { parseHash, routeToHash } from './lib/router'
 import type { Route } from './lib/router'
 import { LoginPage } from './pages/LoginPage'
 import type { AuthState, AuthUser, DashboardDrilldown, Page } from './types'
+import { DialogHost } from './components/DialogHost'
 
 // Each screen is its own chunk: users download only the screens they open.
 const Dashboard = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.Dashboard })))
@@ -124,6 +125,7 @@ function App() {
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
+      <DialogHost />
       <AppShell auth={auth} page={currentPage} setPage={setPage} logout={logout} onUpdateUser={updateAuthUser} canGoBack={depth > 0} goBack={goBack} onOpenPatient={(id) => openPatient(id)}>
         <Suspense fallback={<p className="rounded-2xl bg-white p-6 text-center text-sm font-bold text-slate-500">جاري تحميل الشاشة...</p>}>
           {currentPage === 'dashboard' && <Dashboard auth={auth} onDrilldown={drill} onSessionEdit={openSession} />}

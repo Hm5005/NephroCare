@@ -5,6 +5,7 @@ import { api } from '../lib/api'
 import { APP_NAME, formatCell, todayInput } from '../lib/shared'
 import type { ApiRow, AuthState, DashboardDrilldown, EnterpriseTab, Page } from '../types'
 import { OfficialReportsPanel } from '../components/OfficialReportsPanel'
+import { columnLabel, isTechnicalColumn, valueLabel } from '../lib/labels'
 
 // Daily attendance and stock now live only in their own screens ("مرضى اليوم والجلسات" and "المخازن");
 // the metrics here jump there instead of duplicating them as tabs.
@@ -334,7 +335,7 @@ function OperationalRoleChecklist() {
 }
 
 function EnterpriseTable({ title, rows }: { title: string; rows: ApiRow[] }) {
-  const keys = rows.length ? Object.keys(rows[0]).slice(0, 10) : []
+  const keys = rows.length ? Object.keys(rows[0]).filter((key) => !isTechnicalColumn(key)).slice(0, 10) : []
   return (
     <div className="overflow-hidden rounded-[1.35rem] border border-slate-100 bg-white shadow-sm">
       <div className="flex items-center justify-between border-b border-slate-100 bg-gradient-to-l from-slate-50 to-white px-4 py-3">
@@ -348,13 +349,13 @@ function EnterpriseTable({ title, rows }: { title: string; rows: ApiRow[] }) {
           <table className="medical-table min-w-[900px]">
             <thead>
               <tr>
-                {keys.map((key) => <th key={key} className="sticky top-0 bg-slate-50">{key}</th>)}
+                {keys.map((key) => <th key={key} className="sticky top-0 bg-slate-50">{columnLabel(key)}</th>)}
               </tr>
             </thead>
             <tbody>
               {rows.map((row, rowIndex) => (
                 <tr key={rowIndex}>
-                  {keys.map((key) => <td key={key}>{formatCell(row[key])}</td>)}
+                  {keys.map((key) => <td key={key}>{formatCell(valueLabel(row[key]))}</td>)}
                 </tr>
               ))}
             </tbody>

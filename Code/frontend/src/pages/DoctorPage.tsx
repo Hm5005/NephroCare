@@ -4,6 +4,7 @@ import { MiniMetric, OverdueOpenSessionsPanel, Panel } from '../components/share
 import { api } from '../lib/api'
 import { rowText } from '../lib/shared'
 import type { AuthState, DoctorClinicalDashboard, DoctorInboxData, DoctorLookups, DoctorWorkspace } from '../types'
+import { askConfirm } from '../lib/dialogs'
 
 // "Awaiting your decision": the doctor's to-do list for today, each item one click away from done.
 function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: AuthState; onSessionEdit: (id: number) => void; onLabEdit: (id: number) => void; onChanged?: () => void }) {
@@ -36,8 +37,8 @@ function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: Auth
     }
   }
 
-  const approve = (sessionId: number) => {
-    if (!confirm('إنهاء واعتماد هذه الجلسة؟ بعد الاعتماد تصبح للقراءة فقط.')) return
+  const approve = async (sessionId: number) => {
+    if (!await askConfirm('إنهاء واعتماد هذه الجلسة؟ بعد الاعتماد تصبح للقراءة فقط.')) return
     run(`s${sessionId}`, 'تم اعتماد الجلسة وقفلها', () => api(`/api/sessions/${sessionId}/approve`, { method: 'POST', body: JSON.stringify({ notes: 'اعتماد من قائمة ينتظر قرارك' }) }, auth.token))
   }
   const acknowledge = (notificationId: number) =>
@@ -186,7 +187,7 @@ export function DoctorClinicalWorkspacePage({
 
   const summary = data?.summary
   const approveCurrentSession = async (sessionId: number) => {
-    if (!confirm('هل تريد إنهاء واعتماد هذه الجلسة؟ بعد الاعتماد ستصبح للقراءة فقط.')) return
+    if (!await askConfirm('هل تريد إنهاء واعتماد هذه الجلسة؟ بعد الاعتماد ستصبح للقراءة فقط.')) return
     setMessage('')
     setError('')
     try {

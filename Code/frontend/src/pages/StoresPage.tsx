@@ -5,6 +5,7 @@ import { api } from '../lib/api'
 import { escapeHtml } from '../lib/shared'
 import type { ApiRow, AuthState, DashboardDrilldown, OperationsLookups, StoreItemFilters, StoreItemForm } from '../types'
 import { patientFileNoFromScan } from '../lib/scan'
+import { askConfirm, askReason } from '../lib/dialogs'
 
 async function printPurchaseReceipt(auth: AuthState, receiptId: number) {
   const result = await api<{ header: ApiRow; items: ApiRow[] }>('/api/inventory/receipts/' + receiptId, {}, auth.token)
@@ -495,13 +496,13 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
     setReceiptItems([{ ...emptyReceiptItem }])
   }
 
-  const deleteReceipt = (id: number, receiptNo: string) => {
-    if (!window.confirm(`هل أنت متأكد من حذف فاتورة التوريد رقم (${receiptNo}) نهائياً؟`)) return
+  const deleteReceipt = async (id: number, receiptNo: string) => {
+    if (!await askConfirm(`هل أنت متأكد من حذف فاتورة التوريد رقم (${receiptNo}) نهائياً؟`)) return
     notify('تم حذف فاتورة التوريد بنجاح', () => api(`/api/inventory/receipts/${id}`, { method: 'DELETE' }, auth.token))
   }
 
-  const cancelReceipt = (id: number, receiptNo: string) => {
-    const reason = window.prompt(`أدخل سبب إلغاء فاتورة التوريد (${receiptNo}):`)
+  const cancelReceipt = async (id: number, receiptNo: string) => {
+    const reason = await askReason(`أدخل سبب إلغاء فاتورة التوريد (${receiptNo}):`)
     if (!reason) return
     notify('تم إلغاء فاتورة التوريد', () => api(`/api/inventory/receipts/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }, auth.token))
   }
@@ -535,8 +536,8 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
     setIssueItems([{ ...emptyIssueItem }])
   }
 
-  const deleteIssue = (id: number, voucherNo: string) => {
-    if (!window.confirm(`هل أنت متأكد من حذف إذن الصرف رقم (${voucherNo}) نهائياً؟`)) return
+  const deleteIssue = async (id: number, voucherNo: string) => {
+    if (!await askConfirm(`هل أنت متأكد من حذف إذن الصرف رقم (${voucherNo}) نهائياً؟`)) return
     notify('تم حذف إذن الصرف بنجاح', () => api(`/api/inventory/issues/${id}`, { method: 'DELETE' }, auth.token))
   }
 
@@ -575,8 +576,8 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
     setItemForm(emptyStoreItemForm)
   }
 
-  const deleteItem = (id: number, name: string) => {
-    if (!window.confirm(`هل أنت متأكد من حذف أو أرشفة الصنف (${name})؟`)) return
+  const deleteItem = async (id: number, name: string) => {
+    if (!await askConfirm(`هل أنت متأكد من حذف أو أرشفة الصنف (${name})؟`)) return
     notify('تمت معالجة الصنف بنجاح', () => api(`/api/inventory/items/${id}`, { method: 'DELETE' }, auth.token))
   }
 
@@ -599,8 +600,8 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
     setSupplier({ supplierNameAr: '', phoneNo: '', email: '', addressText: '', licenseNo: '', notes: '' })
   }
 
-  const deleteSupplier = (id: number, name: string) => {
-    if (!window.confirm(`هل أنت متأكد من حذف أو أرشفة المورد (${name})؟`)) return
+  const deleteSupplier = async (id: number, name: string) => {
+    if (!await askConfirm(`هل أنت متأكد من حذف أو أرشفة المورد (${name})؟`)) return
     notify('تمت معالجة المورد بنجاح', () => api(`/api/inventory/suppliers/${id}`, { method: 'DELETE' }, auth.token))
   }
 
@@ -643,13 +644,13 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
     setVoucherItems([{ ...emptyVoucherItem }])
   }
 
-  const deleteInventoryVoucher = (kind: 'returns' | 'transfers' | 'adjustments' | 'disposals', id: number, no: string) => {
-    if (!window.confirm(`هل أنت متأكد من حذف هذا السند (${no}) نهائياً؟`)) return
+  const deleteInventoryVoucher = async (kind: 'returns' | 'transfers' | 'adjustments' | 'disposals', id: number, no: string) => {
+    if (!await askConfirm(`هل أنت متأكد من حذف هذا السند (${no}) نهائياً؟`)) return
     notify('تم حذف السند بنجاح', () => api(`/api/enterprise/inventory/${kind}/${id}`, { method: 'DELETE' }, auth.token))
   }
 
-  const cancelIssue = (id: number, voucherNo: string) => {
-    const reason = window.prompt(`أدخل سبب إلغاء إذن الصرف (${voucherNo}):`)
+  const cancelIssue = async (id: number, voucherNo: string) => {
+    const reason = await askReason(`أدخل سبب إلغاء إذن الصرف (${voucherNo}):`)
     if (!reason) return
     notify('تم إلغاء إذن الصرف', () => api(`/api/inventory/issues/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }, auth.token))
   }

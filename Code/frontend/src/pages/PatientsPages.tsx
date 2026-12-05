@@ -5,6 +5,7 @@ import { Panel } from '../components/shared'
 import { api } from '../lib/api'
 import { APP_NAME, escapeHtml } from '../lib/shared'
 import type { ApiRow, AuthState, PatientDetails, PatientForm, PatientListItem, PatientLookups, PatientSearchFilters, PatientTimeline } from '../types'
+import { askConfirm } from '../lib/dialogs'
 
 const emptyPatientForm: PatientForm = {
   medicalRecordNo: '',
@@ -238,7 +239,7 @@ export function PatientsPage({
   }
 
   const deletePatient = async (id: number) => {
-    if (!confirm('هل تريد إيقاف ملف المريض؟')) return
+    if (!await askConfirm('هل تريد إيقاف ملف المريض؟')) return
     try {
       setMessage('')
       await api(`/api/patients/${id}`, { method: 'DELETE' }, auth.token)

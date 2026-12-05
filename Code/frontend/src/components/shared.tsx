@@ -4,6 +4,8 @@ import type { ReactNode } from 'react'
 import { api } from '../lib/api'
 import { formatCell } from '../lib/shared'
 import type { ApiRow, AuthState, OverdueSessionRow, OverdueSessionsData, PatientContext } from '../types'
+import { askConfirm } from '../lib/dialogs'
+import { columnLabel, isTechnicalColumn, valueLabel } from '../lib/labels'
 
 // الشارة الموحدة لمكافحة العدوى الطبية (Universal Infection Badge)
 export function InfectionBadge({ typeId, typeName }: { typeId?: number | null; typeName?: string | null }) {
@@ -69,7 +71,7 @@ export function OverdueOpenSessionsPanel({ auth, onSessionEdit, onChanged }: { a
       setError('اكتب سبب الإلغاء (5 أحرف على الأقل)')
       return
     }
-    if (!confirm(`سيتم إلغاء ${data.summary.empty} جلسة متأخرة لا تحتوي على أي بيانات. الجلسات التي فيها بيانات لن تُمس. متابعة؟`)) return
+    if (!await askConfirm(`سيتم إلغاء ${data.summary.empty} جلسة متأخرة لا تحتوي على أي بيانات. الجلسات التي فيها بيانات لن تُمس. متابعة؟`)) return
     setBusy(true)
     setMessage('')
     setError('')
@@ -181,15 +183,15 @@ export function PatientContextBar({ auth, patientId, onTimeline }: { auth: AuthS
 }
 
 export function SectionRows({ title, rows }: { title: string; rows: ApiRow[] }) {
-  const keys = rows[0] ? Object.keys(rows[0]).slice(0, 6) : []
+  const keys = rows[0] ? Object.keys(rows[0]).filter((key) => !isTechnicalColumn(key)).slice(0, 6) : []
   return (
     <div className="mb-6">
       <h3 className="mb-3 text-base font-black">{title}</h3>
       <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-sm">
         <table className="medical-table min-w-[680px]">
-          <thead><tr>{keys.map((key) => <th key={key}>{key}</th>)}</tr></thead>
+          <thead><tr>{keys.map((key) => <th key={key}>{columnLabel(key)}</th>)}</tr></thead>
           <tbody>
-            {rows.map((row, index) => <tr key={index}>{keys.map((key) => <td key={key} className="max-w-[220px] truncate">{formatCell(row[key])}</td>)}</tr>)}
+            {rows.map((row, index) => <tr key={index}>{keys.map((key) => <td key={key} className="max-w-[220px] truncate">{formatCell(valueLabel(row[key]))}</td>)}</tr>)}
             {!rows.length && <tr><td className="p-5 text-center text-slate-500" colSpan={Math.max(keys.length, 1)}>لا توجد بيانات</td></tr>}
           </tbody>
         </table>

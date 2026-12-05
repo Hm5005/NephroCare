@@ -3,6 +3,7 @@ import { InfectionBadge, MiniMetric, OverdueOpenSessionsPanel, Panel } from '../
 import { api } from '../lib/api'
 import { rowNumber, rowText, todayInput } from '../lib/shared'
 import type { ApiRow, AuthState } from '../types'
+import { askConfirm } from '../lib/dialogs'
 
 // ==================== العناية السريرية والتلوين الفوري للعلامات الحيوية ====================
 function getSysColor(val: string | number | undefined | null) {
@@ -72,7 +73,7 @@ export function NursingDailyWorkspacePage({ auth, onSessionEdit }: { auth: AuthS
   const setFormFor = (sessionId: number, patch: Partial<ReturnType<typeof formFor>>) => setForms((current) => ({ ...current, [sessionId]: { ...formFor(sessionId), ...patch } }))
   // The nurse ends the session; it moves to the doctor's "awaiting your decision" list for approval.
   const endSession = async (sessionId: number) => {
-    if (!confirm('إنهاء الجلسة؟ سيُحرَّر الجهاز وتُقفل القراءات، وتُرسل للطبيب للاعتماد.')) return
+    if (!await askConfirm('إنهاء الجلسة؟ سيُحرَّر الجهاز وتُقفل القراءات، وتُرسل للطبيب للاعتماد.')) return
     setMessage('')
     setError('')
     try {

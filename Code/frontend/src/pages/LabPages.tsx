@@ -5,6 +5,8 @@ import { MiniMetric, Panel, PatientContextBar } from '../components/shared'
 import { api } from '../lib/api'
 import { APP_NAME, escapeHtml } from '../lib/shared'
 import type { AntibioticSensitivityRow, AuthState, LabLookups, LabOfficialReport, LabOrderDetails, LabOrderListItem, LabOrderTestDetails, OrganismRow, UrineComponent, UrineEsResult } from '../types'
+import { askConfirm } from '../lib/dialogs'
+import { valueLabel } from '../lib/labels'
 
 // Flag a simple numeric result from its ranges as the lab types it (the server flags it again on save).
 function liveFlag(test: LabOrderTestDetails): 'critical' | 'abnormal' | 'normal' | 'none' {
@@ -187,7 +189,7 @@ export function LabOrdersPage({ auth, criticalOnly, onAdd, onEdit }: { auth: Aut
   }, [criticalOnly])
 
   const cancelOrder = async (id: number) => {
-    if (!confirm('هل تريد إلغاء طلب التحاليل؟')) return
+    if (!await askConfirm('هل تريد إلغاء طلب التحاليل؟')) return
     await api(`/api/lab/orders/${id}`, { method: 'DELETE' }, auth.token)
     await load()
   }
@@ -224,7 +226,7 @@ export function LabOrdersPage({ auth, criticalOnly, onAdd, onEdit }: { auth: Aut
                 <td className="p-3">{order.patientName}<small className="block text-slate-500">{order.medicalRecordNo || ''}</small></td>
                 <td className="p-3">{order.sessionNo || '-'}</td>
                 <td className="p-3">{order.resultedCount} / {order.testCount}</td>
-                <td className="p-3">{order.orderStatus}</td>
+                <td className="p-3">{valueLabel(order.orderStatus)}</td>
                 <td className="p-3">{order.priorityCode}</td>
                 <td className="p-3">
                   <div className="flex gap-2">

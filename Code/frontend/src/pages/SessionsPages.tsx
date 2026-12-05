@@ -5,6 +5,8 @@ import { MiniMetric, Panel, PatientContextBar } from '../components/shared'
 import { api } from '../lib/api'
 import { formatCell, rowNumber, rowText, todayInput } from '../lib/shared'
 import type { ApiRow, AuthState, PrescriptionForm, SessionDetailsResponse, SessionFormState, SessionListItem, SessionLookupData, SessionMedicationForm, SessionOperationsResponse, SessionReadingForm } from '../types'
+import { askConfirm, askReason } from '../lib/dialogs'
+import { columnLabel, valueLabel } from '../lib/labels'
 
 const emptyPrescription: PrescriptionForm = {
   dialysisTimeMinutes: '',
@@ -191,7 +193,7 @@ export function SessionsPage({ auth, initialDate, onAdd, onEdit }: { auth: AuthS
   }, [initialDate])
 
   const cancelSession = async (id: number) => {
-    if (!confirm('هل تريد إلغاء الجلسة؟')) return
+    if (!await askConfirm('هل تريد إلغاء الجلسة؟')) return
     await api(`/api/sessions/${id}`, { method: 'DELETE' }, auth.token)
     await load()
   }
@@ -482,10 +484,10 @@ function SessionOperationsCenter({
     const prompts = { end: 'إنهاء الجلسة؟ سيُحرَّر الجهاز وتُقفل القراءات، وتنتظر اعتماد الطبيب.', approve: 'اعتماد الجلسة؟ ستُقفل للقراءة فقط وتُحتسب تكلفتها.', reopen: '' }
     let body: Record<string, string> = {}
     if (kind === 'reopen') {
-      const reason = window.prompt('سبب الرجوع عن الاعتماد (إلزامي):')?.trim()
+      const reason = (await askReason('سبب الرجوع عن الاعتماد (إلزامي):', { title: 'الرجوع عن الاعتماد', minLength: 5 }))?.trim()
       if (!reason) return
       body = { reason }
-    } else if (!confirm(prompts[kind])) return
+    } else if (!await askConfirm(prompts[kind])) return
     setTransitionBusy(true)
     setIssueMessage('')
     setIssueError('')
@@ -615,10 +617,10 @@ function SessionMiniTable({ title, rows, keys }: { title: string; rows: ApiRow[]
       ) : (
         <div className="overflow-auto">
           <table className="medical-table min-w-[720px]">
-            <thead><tr>{keys.map((key) => <th key={key}>{key}</th>)}</tr></thead>
+            <thead><tr>{keys.map((key) => <th key={key}>{columnLabel(key)}</th>)}</tr></thead>
             <tbody>
               {rows.slice(0, 12).map((row, index) => (
-                <tr key={index}>{keys.map((key) => <td key={key}>{formatCell(row[key])}</td>)}</tr>
+                <tr key={index}>{keys.map((key) => <td key={key}>{formatCell(valueLabel(row[key]))}</td>)}</tr>
               ))}
             </tbody>
           </table>
