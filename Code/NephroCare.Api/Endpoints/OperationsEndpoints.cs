@@ -591,15 +591,117 @@ ORDER BY i.PurchaseReceiptItemID ASC", id);
         return Results.Ok(new { success = true, data = new { header = head, items } });
     }
 
+    /// <summary>
+    /// Every rule a supplier receipt must meet, checked on save and again on approval. All problems are
+    /// reported together, each with its line number, instead of dropping bad lines silently.
+    /// </summary>
+    private static async Task<PurchaseReceiptInput?> LoadReceiptAsInputAsync(SqlConnection conn, SqlTransaction tx, long id)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = @"
+SELECT r.SupplierID, r.InventoryLocationID, r.ReceiptDate, r.InvoiceNo, r.Notes,
+       i.InventoryItemID, i.Quantity, i.UnitCost, i.BatchNo, i.LotNo, i.ManufacturingDate, i.ExpiryDate, i.Notes AS LineNotes
+FROM inventory.PurchaseReceipts r
+LEFT JOIN inventory.PurchaseReceiptItems i ON i.PurchaseReceiptID = r.PurchaseReceiptID
+WHERE r.PurchaseReceiptID = @ID
+ORDER BY i.PurchaseReceiptItemID;";
+        Add(cmd, "@ID", id);
+        var rows = await ReadRowsAsync(cmd);
+        if (rows.Count == 0) return null;
+        var h = rows.First();
+        var items = rows.Where(r => r["inventoryItemID"] is not null).Select(r => new PurchaseReceiptItemInput(
+            Convert.ToInt32(r["inventoryItemID"]), Convert.ToDecimal(r["quantity"]),
+            r["unitCost"] is null ? null : Convert.ToDecimal(r["unitCost"]),
+            r["batchNo"] as string, r["lotNo"] as string,
+            r["manufacturingDate"] as DateTime?, r["expiryDate"] as DateTime?, r["lineNotes"] as string)).ToList();
+        return new PurchaseReceiptInput(
+            h["supplierID"] is null ? null : Convert.ToInt32(h["supplierID"]),
+            Convert.ToInt32(h["inventoryLocationID"]), h["receiptDate"] as DateTime?, h["invoiceNo"] as string, h["notes"] as string, items);
+    }
+
+    private static async Task<string?> ValidateReceiptAsync(SqlConnection conn, SqlTransaction tx, PurchaseReceiptInput input, long? receiptId)
+    {
+        var errors = new List<string>();
+        if (input.SupplierId is not > 0) errors.Add("اختر المورد.");
+        else if (await ScalarAsync<int>(conn, tx, "SELECT COUNT(*) FROM inventory.Suppliers WHERE SupplierID=@ID AND IsActive=1", input.SupplierId) == 0)
+            errors.Add("المورد المختار غير موجود أو موقوف.");
+        if (input.InventoryLocationId <= 0) errors.Add("اختر المخزن المستلم.");
+        else if (await ScalarAsync<int>(conn, tx, "SELECT COUNT(*) FROM inventory.InventoryLocations WHERE InventoryLocationID=@ID AND IsActive=1", input.InventoryLocationId) == 0)
+            errors.Add("المخزن المختار غير موجود أو موقوف.");
+        var invoiceNo = input.InvoiceNo?.Trim();
+        if (string.IsNullOrWhiteSpace(invoiceNo)) errors.Add("رقم فاتورة المورد مطلوب.");
+        else if (input.SupplierId is > 0)
+        {
+            await using var dup = conn.CreateCommand();
+            dup.Transaction = tx;
+            dup.CommandText = @"
+SELECT TOP 1 ReceiptNo FROM inventory.PurchaseReceipts
+WHERE SupplierID=@SupplierID AND LTRIM(RTRIM(InvoiceNo))=@InvoiceNo AND ReceiptStatus<>N'CANCELLED' AND (@ID IS NULL OR PurchaseReceiptID<>@ID);";
+            Add(dup, "@SupplierID", input.SupplierId);
+            Add(dup, "@InvoiceNo", invoiceNo);
+            Add(dup, "@ID", receiptId);
+            if (await dup.ExecuteScalarAsync() is string other)
+                errors.Add($"فاتورة المورد رقم {invoiceNo} مسجلة مسبقًا في التوريد {other}.");
+        }
+
+        var lines = input.Items?.ToList() ?? [];
+        if (lines.Count == 0) errors.Add("أضف صنفًا واحدًا على الأقل.");
+        var today = DateTime.Today;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            var n = i + 1;
+            if (l.InventoryItemId <= 0) { errors.Add($"السطر {n}: اختر الصنف."); continue; }
+            await using var item = conn.CreateCommand();
+            item.Transaction = tx;
+            item.CommandText = "SELECT ItemNameAr, IsBatchTracked, IsExpiryTracked, IsActive FROM inventory.InventoryItems WHERE InventoryItemID=@ID;";
+            Add(item, "@ID", l.InventoryItemId);
+            string name; bool batchTracked, expiryTracked, active;
+            await using (var r = await item.ExecuteReaderAsync())
+            {
+                if (!await r.ReadAsync()) { errors.Add($"السطر {n}: الصنف غير موجود."); continue; }
+                name = r.GetString(0); batchTracked = r.GetBoolean(1); expiryTracked = r.GetBoolean(2); active = r.GetBoolean(3);
+            }
+            var label = $"السطر {n} ({name})";
+            if (!active) errors.Add($"{label}: الصنف موقوف.");
+            if (l.Quantity <= 0) errors.Add($"{label}: الكمية يجب أن تكون أكبر من صفر.");
+            if (l.UnitCost is not > 0) errors.Add($"{label}: سعر الوحدة مطلوب.");
+            if (batchTracked && string.IsNullOrWhiteSpace(l.BatchNo)) errors.Add($"{label}: رقم التشغيلة مطلوب.");
+            if (expiryTracked && l.ExpiryDate is null) errors.Add($"{label}: تاريخ الصلاحية مطلوب.");
+            if (l.ExpiryDate is { } exp && exp.Date <= today) errors.Add($"{label}: الصنف منتهي الصلاحية ({exp:yyyy-MM-dd}) ولا يجوز توريده.");
+            if (l.ManufacturingDate is { } mfg && mfg.Date > today) errors.Add($"{label}: تاريخ الإنتاج في المستقبل.");
+            if (l.ManufacturingDate is { } m2 && l.ExpiryDate is { } e2 && m2.Date >= e2.Date) errors.Add($"{label}: تاريخ الإنتاج بعد تاريخ الصلاحية.");
+            if (!string.IsNullOrWhiteSpace(l.BatchNo) && l.ExpiryDate is { } e3)
+            {
+                // The same batch number of the same item cannot carry two expiry dates.
+                await using var b = conn.CreateCommand();
+                b.Transaction = tx;
+                b.CommandText = "SELECT TOP 1 ExpiryDate FROM inventory.InventoryBatches WHERE InventoryItemID=@ItemID AND BatchNo=@BatchNo AND ISNULL(LotNo,N'')=ISNULL(@LotNo,N'') AND ExpiryDate IS NOT NULL;";
+                Add(b, "@ItemID", l.InventoryItemId);
+                Add(b, "@BatchNo", l.BatchNo.Trim());
+                Add(b, "@LotNo", l.LotNo);
+                if (await b.ExecuteScalarAsync() is DateTime known && known.Date != e3.Date)
+                    errors.Add($"{label}: التشغيلة {l.BatchNo} مسجلة سابقًا بتاريخ صلاحية {known:yyyy-MM-dd}.");
+            }
+        }
+        var duplicateLines = lines.Where(l => l.InventoryItemId > 0)
+            .GroupBy(l => (l.InventoryItemId, Batch: (l.BatchNo ?? "").Trim(), Lot: (l.LotNo ?? "").Trim()))
+            .Where(g => g.Count() > 1).ToList();
+        if (duplicateLines.Count > 0) errors.Add("يوجد صنف مكرر بنفس التشغيلة في أكثر من سطر؛ اجمع الكمية في سطر واحد.");
+        return errors.Count == 0 ? null : string.Join("\n", errors);
+    }
+
     private static async Task<IResult> CreatePurchaseReceiptAsync(HttpContext ctx, Db db, PurchaseReceiptInput input)
     {
         if (!ctx.User.HasPermission("INVENTORY.RECEIPTS")) return PermissionExtensions.ForbiddenArabic();
-        if (input.InventoryLocationId <= 0 || input.Items.Count == 0) return Results.BadRequest(new { success = false, message = "المخزن والأصناف مطلوبة" });
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
         try
         {
+            if (await ValidateReceiptAsync(conn, (SqlTransaction)tx, input, null) is { } invalid)
+                return Results.BadRequest(new { success = false, message = invalid });
             var receiptNo = await Numbering.NextAsync(conn, "RECEIPT", (SqlTransaction)tx);
             decimal total = input.Items.Sum(x => x.Quantity * (x.UnitCost ?? 0));
             await using var head = conn.CreateCommand();
@@ -612,13 +714,13 @@ VALUES (@ReceiptNo, @SupplierID, @LocationID, @ReceiptDate, @InvoiceNo, @TotalCo
             Add(head, "@SupplierID", input.SupplierId);
             Add(head, "@LocationID", input.InventoryLocationId);
             Add(head, "@ReceiptDate", input.ReceiptDate ?? DateTime.Now);
-            Add(head, "@InvoiceNo", input.InvoiceNo);
+            Add(head, "@InvoiceNo", input.InvoiceNo?.Trim());
             Add(head, "@TotalCost", total);
             Add(head, "@UserID", GetUserId(ctx));
             Add(head, "@Notes", input.Notes);
             var receiptId = Convert.ToInt64(await head.ExecuteScalarAsync());
 
-            foreach (var item in input.Items.Where(x => x.InventoryItemId > 0 && x.Quantity > 0))
+            foreach (var item in input.Items)
             {
                 await using var line = conn.CreateCommand();
                 line.Transaction = (SqlTransaction)tx;
@@ -660,6 +762,10 @@ VALUES (@ReceiptID, @ItemID, NULL, @Qty, @Cost, @Expiry, @BatchNo, @LotNo, @Manu
             if (status is null) return Results.NotFound(new { success = false, message = "فاتورة التوريد غير موجودة" });
             if (status == "APPROVED") return Results.BadRequest(new { success = false, message = "الفاتورة معتمدة مسبقًا" });
             if (status == "CANCELLED") return Results.BadRequest(new { success = false, message = "لا يمكن اعتماد فاتورة ملغاة" });
+            // Same rules as on save, checked again now: older drafts, an item stopped or a batch expired since.
+            if (await LoadReceiptAsInputAsync(conn, (SqlTransaction)tx, id) is { } stored
+                && await ValidateReceiptAsync(conn, (SqlTransaction)tx, stored, id) is { } invalid)
+                return Results.BadRequest(new { success = false, message = "لا يمكن اعتماد الفاتورة قبل تصحيحها: " + Environment.NewLine + invalid });
 
             await using var lines = conn.CreateCommand();
             lines.Transaction = (SqlTransaction)tx;
@@ -748,7 +854,6 @@ WHERE PurchaseReceiptID=@ID AND ReceiptStatus=N'DRAFT';";
     private static async Task<IResult> UpdatePurchaseReceiptAsync(HttpContext ctx, Db db, long id, PurchaseReceiptInput input)
     {
         if (!ctx.User.HasPermission("INVENTORY.RECEIPTS")) return PermissionExtensions.ForbiddenArabic();
-        if (input.InventoryLocationId <= 0 || input.Items.Count == 0) return Results.BadRequest(new { success = false, message = "المخزن والأصناف مطلوبة" });
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
@@ -757,6 +862,8 @@ WHERE PurchaseReceiptID=@ID AND ReceiptStatus=N'DRAFT';";
             var status = await StockLedger.LockStatusAsync(conn, (SqlTransaction)tx, "inventory.PurchaseReceipts", "ReceiptStatus", "PurchaseReceiptID", id);
             if (status is null) return Results.NotFound(new { success = false, message = "فاتورة التوريد غير موجودة" });
             if (status != "DRAFT") return Results.BadRequest(new { success = false, message = "لا يمكن تعديل الفاتورة إلا إذا كانت مسودة" });
+            if (await ValidateReceiptAsync(conn, (SqlTransaction)tx, input, id) is { } invalid)
+                return Results.BadRequest(new { success = false, message = invalid });
 
             decimal total = input.Items.Sum(x => x.Quantity * (x.UnitCost ?? 0));
             await using var head = conn.CreateCommand();
@@ -773,7 +880,7 @@ WHERE PurchaseReceiptID = @ID AND ReceiptStatus = N'DRAFT';";
             Add(head, "@SupplierID", input.SupplierId);
             Add(head, "@LocationID", input.InventoryLocationId);
             Add(head, "@ReceiptDate", input.ReceiptDate ?? DateTime.Now);
-            Add(head, "@InvoiceNo", input.InvoiceNo);
+            Add(head, "@InvoiceNo", input.InvoiceNo?.Trim());
             Add(head, "@TotalCost", total);
             Add(head, "@Notes", input.Notes);
             Add(head, "@ID", id);
@@ -785,7 +892,7 @@ WHERE PurchaseReceiptID = @ID AND ReceiptStatus = N'DRAFT';";
             Add(del, "@ID", id);
             await del.ExecuteNonQueryAsync();
 
-            foreach (var item in input.Items.Where(x => x.InventoryItemId > 0 && x.Quantity > 0))
+            foreach (var item in input.Items)
             {
                 await using var line = conn.CreateCommand();
                 line.Transaction = (SqlTransaction)tx;

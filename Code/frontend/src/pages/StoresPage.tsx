@@ -661,6 +661,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
     const msg = isEdit ? 'تم حفظ تعديلات السند بنجاح' : 'تم حفظ سند المخزون كمسودة. اعتمده لتحديث الرصيد فعليًا.';
     const validItems = voucherItems.filter(it => it.inventoryItemId && (kind === 'adjustments' ? (it.physicalQty !== '' || it.quantity !== '') : Number(it.quantity) > 0));
     if (!validItems.length) return setError('يجب إضافة صنف واحد على الأقل مع تحديد الكمية');
+    if (kind === 'returns' && (voucherHeader.voucherType || 'SUPPLIER') === 'SUPPLIER' && !voucherHeader.supplierId) return setError('اختر المورد لمرتجع المورد');
 
     return notify(msg, () => api(url, {
       method,
@@ -752,7 +753,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
                     <option value="PATIENT">مرتجع من مريض</option>
                   </select>
                   <select className="input" value={voucherHeader.supplierId} onChange={(e) => setVoucherHeader({ ...voucherHeader, supplierId: Number(e.target.value) || '' })}>
-                    <option value="">اختر المورد (عند الإرجاع لمورد)</option>
+                    <option value="">اختر المورد (إلزامي عند الإرجاع لمورد)</option>
                     {lookups?.suppliers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                   </select>
                   <select className="input" value={voucherHeader.patientId} onChange={(e) => setVoucherHeader({ ...voucherHeader, patientId: Number(e.target.value) || '' })}>
@@ -1071,7 +1072,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
           </div>
         )}
         {message && <div className="mt-4 rounded-2xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">{message}</div>}
-        {error && <div className="mt-4 rounded-2xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
+        {error && <div className="mt-4 whitespace-pre-line rounded-2xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
       </Panel>
 
       {screen === 'dashboard' && <div className="grid gap-6 xl:grid-cols-2"><Panel><SectionRows title="مؤشرات المخزون" rows={dashboard?.kpis ?? []} /><SectionRows title="الأصناف الحرجة" rows={dashboard?.items ?? []} /></Panel><Panel><SectionRows title="الأصناف قاربت الانتهاء" rows={dashboard?.expiringBatches ?? []} /><SectionRows title="آخر حركة مخزنية" rows={dashboard?.recentMovements ?? []} /></Panel></div>}
@@ -1333,8 +1334,24 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
             )}
             <form onSubmit={(e) => {
               e.preventDefault();
-              const validItems = receiptItems.filter(it => it.inventoryItemId && Number(it.quantity) > 0);
-              if (!validItems.length) return setError('يجب إضافة صنف واحد على الأقل مع كمية صحيحة');
+              // Completely empty rows are ignored; a row that was started must be complete. Nothing is dropped silently.
+              const validItems = receiptItems.filter(it => it.inventoryItemId || it.quantity || it.unitCost || it.batchNo || it.expiryDate);
+              const problems: string[] = []
+              if (!receiptHeader.supplierId) problems.push('اختر المورد.')
+              if (!receiptHeader.invoiceNo.trim()) problems.push('رقم فاتورة المورد مطلوب.')
+              if (!validItems.length) problems.push('أضف صنفًا واحدًا على الأقل.')
+              const today = new Date().toISOString().slice(0, 10)
+              receiptItems.forEach((it, i) => {
+                if (!validItems.includes(it)) return
+                const n = `السطر ${i + 1}`
+                if (!it.inventoryItemId) problems.push(`${n}: اختر الصنف.`)
+                if (!(Number(it.quantity) > 0)) problems.push(`${n}: الكمية مطلوبة.`)
+                if (!(Number(it.unitCost) > 0)) problems.push(`${n}: سعر الوحدة مطلوب.`)
+                if (!String(it.batchNo ?? '').trim()) problems.push(`${n}: رقم التشغيلة مطلوب.`)
+                if (!it.expiryDate) problems.push(`${n}: تاريخ الصلاحية مطلوب.`)
+                else if (it.expiryDate <= today) problems.push(`${n}: الصنف منتهي الصلاحية ولا يجوز توريده.`)
+              })
+              if (problems.length) return setError(problems.join('\n'));
               const url = editingReceiptId ? `/api/inventory/receipts/${editingReceiptId}` : '/api/inventory/receipts';
               const method = editingReceiptId ? 'PUT' : 'POST';
               const successMsg = editingReceiptId ? 'تم حفظ تعديلات فاتورة التوريد بنجاح' : 'تم حفظ فاتورة التوريد كمسودة. لن يتغير الرصيد إلا بعد الاعتماد.';
@@ -1361,15 +1378,15 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
               }))
             }} className="grid gap-4">
               <div className="grid gap-3 md:grid-cols-4 rounded-2xl bg-slate-50 border border-slate-200/80 p-4">
-                <select className="input" value={receiptHeader.supplierId} onChange={(e) => setReceiptHeader({ ...receiptHeader, supplierId: Number(e.target.value) || '' })}>
-                  <option value="">اختر المورد</option>
+                <select className="input" required value={receiptHeader.supplierId} onChange={(e) => setReceiptHeader({ ...receiptHeader, supplierId: Number(e.target.value) || '' })}>
+                  <option value="">اختر المورد *</option>
                   {lookups?.suppliers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                 </select>
                 <select className="input" value={receiptHeader.inventoryLocationId} onChange={(e) => setReceiptHeader({ ...receiptHeader, inventoryLocationId: Number(e.target.value) || '' })}>
                   <option value="">المخزن المستلم</option>
                   {lookups?.locations.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                 </select>
-                <input className="input" value={receiptHeader.invoiceNo} onChange={(e) => setReceiptHeader({ ...receiptHeader, invoiceNo: e.target.value })} placeholder="رقم فاتورة المورد" />
+                <input className="input" required value={receiptHeader.invoiceNo} onChange={(e) => setReceiptHeader({ ...receiptHeader, invoiceNo: e.target.value })} placeholder="رقم فاتورة المورد *" />
                 <input className="input" value={receiptHeader.notes} onChange={(e) => setReceiptHeader({ ...receiptHeader, notes: e.target.value })} placeholder="ملاحظات عامة على التوريد" />
               </div>
 
@@ -1412,14 +1429,14 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
                             }} />
                           </td>
                           <td className="p-2">
-                            <input className="input w-full py-1.5" type="number" min="0" step="any" placeholder="السعر" value={item.unitCost} onChange={(e) => {
+                            <input className="input w-full py-1.5" type="number" min="0" step="any" placeholder="السعر *" value={item.unitCost} onChange={(e) => {
                               const updated = [...receiptItems];
                               updated[idx].unitCost = Number(e.target.value) || '';
                               setReceiptItems(updated);
                             }} />
                           </td>
                           <td className="p-2">
-                            <input className="input w-full py-1.5" placeholder="Batch No" value={item.batchNo} onChange={(e) => {
+                            <input className="input w-full py-1.5" placeholder="رقم التشغيلة *" value={item.batchNo} onChange={(e) => {
                               const updated = [...receiptItems];
                               updated[idx].batchNo = e.target.value;
                               setReceiptItems(updated);

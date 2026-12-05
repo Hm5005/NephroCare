@@ -1264,9 +1264,12 @@ ORDER BY v.DisposalDate DESC;"),
         return Results.Ok(new { success = true, data });
     }
 
+    private static bool IsSupplierReturnType(string? type) => string.IsNullOrWhiteSpace(type) || type.Equals("SUPPLIER", StringComparison.OrdinalIgnoreCase);
+
     private static async Task<IResult> CreateReturnVoucherAsync(HttpContext ctx, Db db, InventoryVoucherInput input)
     {
         if (!Can(ctx, "INVENTORY.RETURN", "INVENTORY.MANAGE")) return PermissionExtensions.ForbiddenArabic();
+        if (IsSupplierReturnType(input.VoucherType) && input.SupplierId is not > 0) return Bad("اختر المورد لمرتجع المورد");
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
@@ -1379,6 +1382,7 @@ WHERE i.ReturnVoucherID = @ID;", ("@ID", id));
     private static async Task<IResult> UpdateReturnVoucherAsync(HttpContext ctx, Db db, long id, InventoryVoucherInput input)
     {
         if (!Can(ctx, "INVENTORY.RETURN", "INVENTORY.MANAGE")) return PermissionExtensions.ForbiddenArabic();
+        if (IsSupplierReturnType(input.VoucherType) && input.SupplierId is not > 0) return Bad("اختر المورد لمرتجع المورد");
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
@@ -1669,12 +1673,13 @@ WHERE DisposalVoucherID = @ID AND DisposalStatus = N'DRAFT';",
         await using var tx = await conn.BeginTransactionAsync();
         try
         {
-            var header = await OneAsync(conn, (SqlTransaction)tx, "SELECT ReturnStatus, ReturnTypeCode, InventoryLocationID FROM inventory.ReturnVouchers WITH (UPDLOCK, HOLDLOCK) WHERE ReturnVoucherID=@ID", ("@ID", id));
+            var header = await OneAsync(conn, (SqlTransaction)tx, "SELECT ReturnStatus, ReturnTypeCode, InventoryLocationID, SupplierID FROM inventory.ReturnVouchers WITH (UPDLOCK, HOLDLOCK) WHERE ReturnVoucherID=@ID", ("@ID", id));
             if (header.Count == 0) return Results.NotFound(new { success = false, message = "سند المرتجع غير موجود" });
             if (Convert.ToString(header["returnStatus"]) == "APPROVED") return Bad("سند المرتجع معتمد مسبقا");
             if (Convert.ToString(header["returnStatus"]) != "DRAFT") return Bad("لا يمكن اعتماد سند مرتجع ملغى");
             var locationId = Convert.ToInt32(header["inventoryLocationID"]);
             var isSupplierReturn = Convert.ToString(header["returnTypeCode"])?.Equals("SUPPLIER", StringComparison.OrdinalIgnoreCase) == true;
+            if (isSupplierReturn && header["supplierID"] is null) return Bad("لا يمكن اعتماد مرتجع مورد بدون مورد. عدّل السند واختر المورد أولًا");
             var lines = await RowsAsync(conn, (SqlTransaction)tx, @"
 SELECT ReturnVoucherItemID, InventoryItemID, InventoryBatchID, Quantity, UnitCost, Notes
 FROM inventory.ReturnVoucherItems
