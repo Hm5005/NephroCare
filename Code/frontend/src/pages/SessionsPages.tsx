@@ -425,9 +425,10 @@ function SessionOperationsCenter({
   const [issueMessage, setIssueMessage] = useState('')
   const [issueError, setIssueError] = useState('')
 
-  const submitDirectIssue = async (event: FormEvent) => {
-    event.preventDefault()
-    if (!sessionId) return
+  // This section sits inside the session form, so it must not be a <form>: a nested form's submit event
+  // bubbles up and would also save the whole session file. It is a plain section with its own button.
+  const submitDirectIssue = async () => {
+    if (!sessionId || issueBusy) return
     setIssueMessage('')
     setIssueError('')
     if (!issueForm.inventoryItemId || !issueForm.quantity || Number(issueForm.quantity) <= 0) {
@@ -509,7 +510,19 @@ function SessionOperationsCenter({
         </div>
         {issueMessage && <div className="mt-4 rounded-2xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">{issueMessage}</div>}
         {issueError && <div className="mt-4 rounded-2xl bg-red-50 p-3 text-sm font-bold text-red-700">{issueError}</div>}
-        <form className="mt-5 grid gap-3 lg:grid-cols-[1.4fr_.7fr_.9fr_1fr_auto]" onSubmit={submitDirectIssue}>
+        <div
+          role="group"
+          aria-label="صرف أدوية ومستهلكات من الجلسة"
+          className="mt-5 grid gap-3 lg:grid-cols-[1.4fr_.7fr_.9fr_1fr_auto]"
+          onKeyDown={(event) => {
+            // Enter in these fields runs the issue only; it must never submit the session form around it.
+            if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') {
+              event.preventDefault()
+              event.stopPropagation()
+              submitDirectIssue().catch(() => undefined)
+            }
+          }}
+        >
           <select className="input" value={issueForm.inventoryItemId} disabled={!isOpen || !canDirectIssue || issueBusy} onChange={(e) => setIssueForm({ ...issueForm, inventoryItemId: Number(e.target.value) || '' })}>
             <option value="">اختر الدواء أو المستهلك</option>
             {lookups?.inventoryItems.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -517,8 +530,8 @@ function SessionOperationsCenter({
           <input className="input" type="number" min={0.001} step="0.001" placeholder="الكمية" value={issueForm.quantity} disabled={!isOpen || !canDirectIssue || issueBusy} onChange={(e) => setIssueForm({ ...issueForm, quantity: Number(e.target.value) || '' })} />
           <input className="input" placeholder="الجرعة / الاستخدام" value={issueForm.doseText} disabled={!isOpen || !canDirectIssue || issueBusy} onChange={(e) => setIssueForm({ ...issueForm, doseText: e.target.value })} />
           <input className="input" placeholder="ملاحظات الصرف" value={issueForm.notes} disabled={!isOpen || !canDirectIssue || issueBusy} onChange={(e) => setIssueForm({ ...issueForm, notes: e.target.value })} />
-          <button type="submit" className="btn-primary whitespace-nowrap" disabled={!isOpen || !canDirectIssue || issueBusy}>{issueBusy ? 'جار الصرف...' : 'اعتماد الصرف'}</button>
-        </form>
+          <button type="button" className="btn-primary whitespace-nowrap" disabled={!isOpen || !canDirectIssue || issueBusy} onClick={() => { submitDirectIssue().catch(() => undefined) }}>{issueBusy ? 'جار الصرف...' : 'اعتماد الصرف'}</button>
+        </div>
       </Panel>
       <div className="grid gap-5 xl:grid-cols-2">
         <SessionMiniTable title="القراءات الساعية" rows={operations?.readings ?? []} keys={['readingHourNo', 'readingTime', 'systolicBP', 'diastolicBP', 'pulse', 'spo2', 'comments']} />

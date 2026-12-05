@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
 import { AppShell } from './layout/AppShell'
 import { canAccessPage, loadSavedAuth, startPageFor } from './lib/access'
-import { tokenKey } from './lib/api'
+import { sessionExpiredEvent, tokenKey } from './lib/api'
 import { parseHash, routeToHash } from './lib/router'
 import type { Route } from './lib/router'
 import { LoginPage } from './pages/LoginPage'
@@ -80,6 +80,16 @@ function App() {
     localStorage.removeItem(tokenKey)
     setAuth(null)
   }
+
+  // Expired or rejected token: back to the login screen.
+  useEffect(() => {
+    const onExpired = () => {
+      localStorage.removeItem(tokenKey)
+      setAuth(null)
+    }
+    window.addEventListener(sessionExpiredEvent, onExpired)
+    return () => window.removeEventListener(sessionExpiredEvent, onExpired)
+  }, [])
 
   // After login every user starts on the screen of their role, with a clean history.
   const handleLogin = (nextAuth: AuthState) => {
