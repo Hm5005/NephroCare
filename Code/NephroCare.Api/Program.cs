@@ -5,7 +5,16 @@ using NephroCare.Api.Endpoints;
 using NephroCare.Api.Infrastructure;
 using NephroCare.Api.Security;
 
-var builder = WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    // Installed as a Windows service the working folder is C:\Windows\System32: settings, wwwroot and
+    // appsettings.Local.json are read from the application's own folder instead.
+    ContentRootPath = AppContext.BaseDirectory
+});
+
+// Runs as a Windows service when started by the Service Control Manager, as a console app otherwise.
+builder.Host.UseWindowsService(options => options.ServiceName = "NephroCare");
 
 // Secrets (database connection, JWT key) never live in appsettings.json.
 // They come from appsettings.Local.json next to the app (not in Git), or from environment variables
@@ -31,6 +40,8 @@ builder.Services.AddCors(options =>
 builder.Services.AddSingleton<Db>();
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddScoped<DatabaseSeeder>();
+builder.Services.AddSingleton<AutoBackupService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AutoBackupService>());
 
 var jwtKey = builder.Configuration["Jwt:Key"];
 // The key that used to be in appsettings.json is public now: refuse it, and refuse short keys.
@@ -75,6 +86,10 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+// Production: the built web screens (wwwroot) are served by this same app, on the same address as the API.
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.UseCors("Frontend");
 app.UseAuthentication();
 app.UseAuthorization();
@@ -90,5 +105,18 @@ app.MapLabEndpoints();
 app.MapDoctorEndpoints();
 app.MapOperationsEndpoints();
 app.MapEnterpriseEndpoints();
+
+// Any other non-API address opens the web app (the screens use #/ links, so this is mostly the bare address).
+app.MapFallback(async context =>
+{
+    var index = Path.Combine(app.Environment.WebRootPath ?? Path.Combine(AppContext.BaseDirectory, "wwwroot"), "index.html");
+    if (context.Request.Path.StartsWithSegments("/api") || !File.Exists(index))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+    context.Response.ContentType = "text/html; charset=utf-8";
+    await context.Response.SendFileAsync(index);
+});
 
 app.Run();

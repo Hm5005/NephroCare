@@ -2622,42 +2622,18 @@ VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), @Type, @QtyIn, @QtyOut, @
             ("@ItemID", itemId), ("@BatchID", batchId), ("@LocationID", locationId), ("@Type", type), ("@QtyIn", qtyIn), ("@QtyOut", qtyOut), ("@UnitCost", unitCost), ("@ReferenceType", referenceType), ("@ReferenceID", referenceId), ("@Notes", notes), ("@UserID", userId));
     }
 
-    private static async Task<IResult> RunBackupAsync(HttpContext ctx, Db db, BackupRunInput input)
+    // "Backup now": a full backup through the same service as the automatic ones (same folder, second copy,
+    // retention and ops.BackupRuns record). The target folder is set in Backup:Folder, not by the caller.
+    private static async Task<IResult> RunBackupAsync(HttpContext ctx, Db db, AutoBackupService backups)
     {
         if (!Can(ctx, "SYSTEM.DR", "SYSTEM.HEALTH")) return PermissionExtensions.ForbiddenArabic();
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
-        var target = string.IsNullOrWhiteSpace(input.TargetPath)
-            ? await ScalarAsync<string?>(conn, null, "SELECT TOP 1 ArchivePath FROM dbo.Tools ORDER BY ToolID")
-            : input.TargetPath;
-        if (string.IsNullOrWhiteSpace(target)) return Bad("يجب تحديد مسار النسخ الاحتياطي في Tools.ArchivePath أو في الطلب");
-        Directory.CreateDirectory(target);
-        var file = Path.Combine(target, $"NephroCareSys-{DateTime.Now:yyyyMMdd-HHmmss}.bak");
-        var jobId = await ScalarAsync<int?>(conn, null, "SELECT TOP 1 BackupJobID FROM ops.BackupJobs WHERE IsActive=1 ORDER BY BackupJobID");
-        if (jobId is null)
-        {
-            jobId = await ScalarAsync<int>(conn, null, @"
-INSERT INTO ops.BackupJobs (JobName, BackupType, ScheduleText, TargetPath, IsActive)
-OUTPUT INSERTED.BackupJobID
-VALUES (N'نسخ احتياطي يدوي', N'FULL', N'MANUAL', @TargetPath, 1);", ("@TargetPath", target));
-        }
-        var runId = await ScalarAsync<long>(conn, null, @"
-INSERT INTO ops.BackupRuns (BackupJobID, StartedAt, RunStatus, BackupFilePath, TriggeredByUserID)
-OUTPUT INSERTED.BackupRunID
-VALUES (@JobID, SYSDATETIME(), N'RUNNING', @Path, @UserID);", ("@JobID", jobId), ("@Path", file), ("@UserID", UserId(ctx)));
-        try
-        {
-            await ExecAsync(conn, null, "BACKUP DATABASE [NephroCareSys] TO DISK = @Path WITH INIT, NAME = N'NephroCareSys Manual Backup';", ("@Path", file));
-            var size = File.Exists(file) ? new FileInfo(file).Length : 0;
-            await ExecAsync(conn, null, "UPDATE ops.BackupRuns SET FinishedAt=SYSDATETIME(), RunStatus=N'SUCCESS', FileSizeBytes=@Size WHERE BackupRunID=@ID", ("@Size", size), ("@ID", runId));
-            await AuditWriter.WriteAsync(conn, ctx, "RUN_BACKUP", "ops.BackupRuns", runId.ToString(), null, file);
-            return Results.Ok(new { success = true, message = "تم إنشاء نسخة احتياطية بنجاح", data = new { backupRunId = runId, file } });
-        }
-        catch (Exception ex)
-        {
-            await ExecAsync(conn, null, "UPDATE ops.BackupRuns SET FinishedAt=SYSDATETIME(), RunStatus=N'FAILED', ErrorMessage=@Error WHERE BackupRunID=@ID", ("@Error", ex.Message), ("@ID", runId));
-            throw;
-        }
+        var (ok, message, file) = await backups.BackupAsync(conn, "FULL", ctx.RequestAborted, UserId(ctx));
+        await AuditWriter.WriteAsync(conn, ctx, "RUN_BACKUP", "ops.BackupRuns", file ?? "-", null, message);
+        return ok
+            ? Results.Ok(new { success = true, message, data = new { file } })
+            : Results.Json(new { success = false, message }, statusCode: StatusCodes.Status500InternalServerError);
     }
 
     private static async Task<IResult> MarkGroupBasedTodayAttendanceAsync(HttpContext ctx, Db db, MarkAttendanceInput input)
@@ -3085,7 +3061,6 @@ END",
     public sealed record LabSampleInput(string? Action, string? Notes);
     public sealed record InfectionChangeInput(int PatientId, int NewInfectionTypeId, string? SourceType, long? SourceRecordId, string? ReasonText);
     public sealed record ReportRunInput(string ReportCode, string? ParametersJson, string? OutputFormat, string? Notes);
-    public sealed record BackupRunInput(string? TargetPath);
 }
 
 

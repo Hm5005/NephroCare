@@ -35,7 +35,6 @@ export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState
   const [infectionChange, setInfectionChange] = useState({ patientId: '', newInfectionTypeId: '1', reasonText: '' })
   const [costSessionId, setCostSessionId] = useState('')
   const [monthlyPrescriptionId, setMonthlyPrescriptionId] = useState('')
-  const [backupPath, setBackupPath] = useState('')
 
   const endpointForTab = (name: EnterpriseTab) => {
     switch (name) {
@@ -249,13 +248,7 @@ export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState
             {tab === 'audit' && <EnterpriseTable title="سجل الحركات والعمليات الحساسة" rows={(data?.rows ?? []) as ApiRow[]} />}
             {tab === 'system' && (
               <>
-                <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
-                  <h4 className="mb-3 font-black">تشغيل نسخة احتياطية فورية</h4>
-                  <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-                    <input className="input" value={backupPath} onChange={(event) => setBackupPath(event.target.value)} placeholder="مسار النسخ الاحتياطي أو اتركه لاستخدام Tools.ArchivePath" />
-                    <button className="btn-primary" onClick={() => runAction('تم تشغيل النسخ الاحتياطي', () => api('/api/enterprise/system/backup/run', { method: 'POST', body: JSON.stringify({ targetPath: backupPath || null }) }, auth.token))}>تشغيل Backup</button>
-                  </div>
-                </div>
+                <BackupStatusCard rows={(data?.backups ?? []) as ApiRow[]} onBackupNow={() => runAction('تم إنشاء نسخة احتياطية كاملة', () => api('/api/enterprise/system/backup/run', { method: 'POST' }, auth.token))} />
                 <EnterpriseTable title="صحة النظام" rows={(data?.health ?? []) as ApiRow[]} />
                 <EnterpriseTable title="النسخ الاحتياطي" rows={(data?.backups ?? []) as ApiRow[]} />
                 <EnterpriseTable title="الاستعلامات البطيئة" rows={(data?.slowQueries ?? []) as ApiRow[]} />
@@ -265,6 +258,35 @@ export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState
           </div>
         )}
       </Panel>
+    </div>
+  )
+}
+
+function isOlderThan(timestamp: string, hours: number) {
+  return Number.isNaN(Date.parse(timestamp)) || Date.parse(timestamp) < new Date().getTime() - hours * 3_600_000
+}
+
+// Automatic backups at a glance: when the last full and log backups succeeded, and a warning when they are late.
+function BackupStatusCard({ rows, onBackupNow }: { rows: ApiRow[]; onBackupNow: () => void }) {
+  const ok = rows.filter((row) => String(row.runStatus ?? '').toUpperCase() === 'SUCCESS')
+  const isLog = (row: ApiRow) => /-LOG-/i.test(String(row.backupFilePath ?? ''))
+  const lastFull = ok.find((row) => !isLog(row))
+  const lastLog = ok.find(isLog)
+  const lastFailed = rows.find((row) => String(row.runStatus ?? '').toUpperCase() === 'FAILED')
+  // A full backup is expected every day; more than 26 hours means one was missed.
+  const late = !lastFull || isOlderThan(String(lastFull.startedAt), 26)
+  const when = (row?: ApiRow) => (row?.startedAt ? String(row.startedAt).replace('T', ' ').slice(0, 16) : 'لا يوجد')
+  return (
+    <div className={`rounded-2xl border p-4 ${late ? 'border-rose-200 bg-rose-50' : 'border-emerald-200 bg-emerald-50'}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h4 className="font-black">{late ? '⚠ النسخ الاحتياطي متأخر' : '✓ النسخ الاحتياطي يعمل'}</h4>
+          <p className="text-sm font-bold text-slate-700">آخر نسخة كاملة: {when(lastFull)} · آخر نسخة للسجل: {when(lastLog)}</p>
+          <p className="text-xs font-bold text-slate-500">تُنشأ نسخة كاملة يوميًا ونسخة للسجل كل ساعة تلقائيًا عند تشغيل المنظومة كخدمة.</p>
+          {lastFailed && <p className="text-xs font-bold text-rose-700">آخر محاولة فاشلة: {when(lastFailed)} — {String(lastFailed.errorMessage ?? '')}</p>}
+        </div>
+        <button type="button" className="btn-primary" onClick={onBackupNow}>نسخة احتياطية كاملة الآن</button>
+      </div>
     </div>
   )
 }

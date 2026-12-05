@@ -22,6 +22,8 @@ appsettings.Local.json
 **/node_modules/
 **/dist/
 Code/artifacts/
+# Installed production copy (contains appsettings.Local.json)
+Production/
 *.log
 *.tsbuildinfo
 .vs/

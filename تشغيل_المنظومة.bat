@@ -9,6 +9,20 @@ echo        تشغيل منظومة الغسيل الكلوي NephroCare System
 echo ========================================================
 echo.
 
+rem --- Installed as a Windows service (Code\deploy\install-service.ps1): just open it ---
+sc query NephroCare 2>nul | findstr /C:"RUNNING" > nul
+if not errorlevel 1 (
+    echo المنظومة تعمل كخدمة في Windows على الرابط http://localhost:5080
+    start "" http://localhost:5080
+    goto end
+)
+sc query NephroCare 2>nul | findstr /C:"STOPPED" > nul
+if not errorlevel 1 (
+    echo خدمة المنظومة متوقفة. شغّلها من "الخدمات" ^(services.msc^) باسم NephroCare، أو أعد تشغيل الجهاز.
+    goto end
+)
+
+rem --- Development mode (no service installed) ---
 rem --- API (5088): start only if it is not already running ---
 netstat -ano | findstr /R /C:":5088 .*LISTENING" > nul
 if errorlevel 1 (
