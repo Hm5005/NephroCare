@@ -87,8 +87,12 @@ if (app.Environment.IsDevelopment())
 }
 
 // Production: the built web screens (wwwroot) are served by this same app, on the same address as the API.
-app.UseDefaultFiles();
-app.UseStaticFiles();
+// (Development has no wwwroot: Vite serves the screens on its own port.)
+if (Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot")))
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+}
 
 app.UseCors("Frontend");
 app.UseAuthentication();
