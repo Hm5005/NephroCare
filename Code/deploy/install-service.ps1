@@ -53,7 +53,23 @@ function Write-Step($text) { Write-Host ""; Write-Host "==> $text" -ForegroundCo
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'Run this script from PowerShell opened with "Run as administrator".'
+    # Ask Windows for administrator rights (the usual Yes/No prompt) and run again in a window that stays open.
+    $argList = @('-NoExit', '-ExecutionPolicy', 'Bypass', '-File', "`"$($MyInvocation.MyCommand.Path)`"")
+    foreach ($entry in $PSBoundParameters.GetEnumerator()) {
+        if ($entry.Value -is [System.Management.Automation.SwitchParameter]) {
+            if ($entry.Value.IsPresent) { $argList += "-$($entry.Key)" }
+        } else {
+            $argList += "-$($entry.Key)"
+            $argList += "`"$($entry.Value)`""
+        }
+    }
+    Write-Host 'Administrator rights are needed: answer "Yes" in the Windows prompt. The installation continues in a new window.'
+    try {
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $argList -Verb RunAs
+    } catch {
+        throw 'Administrator rights were refused. Run this script from PowerShell opened with "Run as administrator".'
+    }
+    return
 }
 
 $localSettings = Join-Path $apiDir 'appsettings.Local.json'
