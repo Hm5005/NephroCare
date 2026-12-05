@@ -2197,9 +2197,30 @@ VALUES (@Code, @Params, @Format, @UserID, SYSDATETIME());",
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         var rows = await LoadReportRowsAsync(conn, report.Value.Code, from, to, ReportDoctorScope(ctx, doctorId), patientId);
-        var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(BuildCsv(rows))).ToArray();
-        await AuditWriter.WriteAsync(conn, ctx, "EXPORT_REPORT", "reporting.ReportCatalog", reportCode, null, $"Rows={rows.Count};Format={format ?? "CSV"}");
-        return Results.File(bytes, "text/csv", $"{reportCode}-{DateTime.Now:yyyyMMddHHmm}.csv");
+        var asCsv = string.Equals(format, "CSV", StringComparison.OrdinalIgnoreCase);
+        await AuditWriter.WriteAsync(conn, ctx, "EXPORT_REPORT", "reporting.ReportCatalog", reportCode, null, $"Rows={rows.Count};Format={(asCsv ? "CSV" : "XLSX")}");
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
+        if (asCsv)
+        {
+            var csv = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(BuildCsv(rows))).ToArray();
+            return Results.File(csv, "text/csv", $"{reportCode}-{stamp}.csv");
+        }
+
+        // Excel: Arabic headers, internal ids left out, real numbers and dates.
+        var title = report.Value.NameAr;
+        if (report.Value.NeedsPatient)
+        {
+            var who = await ScalarAsync<string?>(conn, null, "SELECT FullNameAr + N' - ' + MedicalRecordNo FROM core.Patients WHERE PatientID=@ID", ("@ID", patientId));
+            if (!string.IsNullOrWhiteSpace(who)) title += " — " + who;
+        }
+        var columns = ReportLabels.VisibleColumns(rows.FirstOrDefault()?.Keys ?? Enumerable.Empty<string>())
+            .Select(k => new XlsxWriter.Column(k, ReportLabels.Column(k))).ToList();
+        var period = report.Value.UsesPeriod
+            ? $"الفترة: {(from ?? DateOnly.FromDateTime(DateTime.Today.AddDays(-30))):yyyy-MM-dd} إلى {(to ?? DateOnly.FromDateTime(DateTime.Today)):yyyy-MM-dd} · "
+            : "";
+        var subtitle = $"{period}عدد السجلات: {rows.Count} · تاريخ الاستخراج: {DateTime.Now:yyyy-MM-dd HH:mm}";
+        var xlsx = XlsxWriter.Build(title, subtitle, columns, rows);
+        return Results.File(xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"{reportCode}-{stamp}.xlsx");
     }
 
     private static async Task<IResult> SearchAuditAsync(HttpContext ctx, Db db, string? user, string? action, DateOnly? from, DateOnly? to)
@@ -2530,11 +2551,19 @@ ORDER BY [المطلوب] DESC, lt.TestNameAr", ("@From", fromDate), ("@To", toD
 
     private static string BuildOfficialReportHtml(string reportCode, List<Dictionary<string, object?>> rows, DateOnly? from, DateOnly? to)
     {
-        var keys = rows.FirstOrDefault()?.Keys.Take(12).ToArray() ?? Array.Empty<string>();
+        // Arabic headers and values; internal ids are left out (the Excel export carries every other column).
+        var keys = ReportLabels.VisibleColumns(rows.FirstOrDefault()?.Keys ?? Enumerable.Empty<string>()).Take(14).ToArray();
+        static string Cell(object? value) => value switch
+        {
+            null or DBNull => "-",
+            bool b => b ? "نعم" : "لا",
+            DateTime dt => dt.TimeOfDay == TimeSpan.Zero ? dt.ToString("yyyy-MM-dd") : dt.ToString("yyyy-MM-dd HH:mm"),
+            _ => Convert.ToString(ReportLabels.Value(value), System.Globalization.CultureInfo.InvariantCulture) ?? "-"
+        };
         var body = rows.Count == 0
             ? "<tr><td>لا توجد بيانات</td></tr>"
-            : string.Join("", rows.Select(r => $"<tr>{string.Join("", keys.Select(k => $"<td>{WebUtility.HtmlEncode(Convert.ToString(r[k]) ?? "-")}</td>"))}</tr>"));
-        var head = keys.Length == 0 ? "<th>البيان</th>" : string.Join("", keys.Select(k => $"<th>{WebUtility.HtmlEncode(k)}</th>"));
+            : string.Join("", rows.Select(r => $"<tr>{string.Join("", keys.Select(k => $"<td>{WebUtility.HtmlEncode(Cell(r[k]))}</td>"))}</tr>"));
+        var head = keys.Length == 0 ? "<th>البيان</th>" : string.Join("", keys.Select(k => $"<th>{WebUtility.HtmlEncode(ReportLabels.Column(k))}</th>"));
         return $@"<!doctype html><html lang=""ar"" dir=""rtl""><head><meta charset=""utf-8"" />
 <title>تقرير رسمي - {WebUtility.HtmlEncode(reportCode)}</title>
 <style>

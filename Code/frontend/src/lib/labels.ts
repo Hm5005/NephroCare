@@ -48,6 +48,11 @@ const COLUMN_LABELS: Record<string, string> = {
   totalInventoryCost: 'إجمالي تكلفة المخزون', totalQty: 'الكمية الإجمالية', totalSessionCost: 'تكلفة الجلسة', unitCost: 'تكلفة الوحدة',
   unitNameAr: 'الوحدة', unreviewedCriticalLabs: 'نتائج حرجة غير مراجعة', uploadedAt: 'تاريخ الرفع', voucherNo: 'رقم السند',
   waitingApprovalSessions: 'بانتظار الاعتماد', workstationName: 'الجهاز',
+  // Report columns (official reports, Excel export)
+  absenceDate: 'تاريخ الغياب', absenceReason: 'سبب الغياب', absenceType: 'نوع الغياب', attendanceStatus: 'الحضور',
+  infectionPositive: 'إيجابيو العدوى', isAbnormal: 'غير طبيعي', isCritical: 'حرج', notReleased: 'لم يُحرَّر الجهاز',
+  numericValue: 'القيمة', patientStatus: 'حالة المريض', plannedStartTime: 'الموعد المخطط', resultDate: 'تاريخ النتيجة',
+  sessionStatus: 'حالة الجلسة', textValue: 'النتيجة النصية', totalMinutes: 'إجمالي الدقائق', usageCount: 'مرات الاستخدام',
 }
 
 // Code values shown in tables and lists (status, priority, movement types...).

@@ -13,8 +13,16 @@ function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: Auth
   const [busyKey, setBusyKey] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [failures, setFailures] = useState<Array<{ sessionId: number; sessionNo?: string | null; reason: string }>>([])
 
-  const load = async () => setData(await api<DoctorInboxData>('/api/doctor/inbox', {}, auth.token))
+  const load = async () => {
+    const next = await api<DoctorInboxData>('/api/doctor/inbox', {}, auth.token)
+    setData(next)
+    // Keep only selections that are still waiting for approval.
+    const stillWaiting = new Set(next.openSessions.filter((row) => rowText(row, 'statusCode') === 'WAITING_DOCTOR_APPROVAL').map((row) => Number(row.dialysisSessionID)))
+    setSelected((current) => new Set([...current].filter((id) => stillWaiting.has(id))))
+  }
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -22,13 +30,13 @@ function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: Auth
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auth.token])
 
-  const run = async (key: string, title: string, action: () => Promise<unknown>) => {
+  const run = async <T,>(key: string, title: string | ((result: T) => string), action: () => Promise<T>) => {
     setBusyKey(key)
     setMessage('')
     setError('')
     try {
-      await action()
-      setMessage(title)
+      const result = await action()
+      setMessage(typeof title === 'function' ? title(result) : title)
       await load()
       onChanged?.()
     } catch (err) {
@@ -42,6 +50,32 @@ function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: Auth
     if (!await askConfirm('إنهاء واعتماد هذه الجلسة؟ بعد الاعتماد تصبح للقراءة فقط.')) return
     run(`s${sessionId}`, 'تم اعتماد الجلسة وقفلها', () => api(`/api/sessions/${sessionId}/approve`, { method: 'POST', body: JSON.stringify({ notes: 'اعتماد من قائمة ينتظر قرارك' }) }, auth.token))
   }
+  // Sessions the nurses have ended (with readings) can be approved together; running ones are approved one by one.
+  const approvable = (data?.openSessions ?? [])
+    .filter((row) => rowText(row, 'statusCode') === 'WAITING_DOCTOR_APPROVAL' && Number(row.readingCount ?? 0) > 0)
+    .map((row) => Number(row.dialysisSessionID))
+  const toggle = (id: number) => setSelected((current) => {
+    const next = new Set(current)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+  const allSelected = approvable.length > 0 && approvable.every((id) => selected.has(id))
+  const approveSelected = async () => {
+    const ids = approvable.filter((id) => selected.has(id))
+    if (!ids.length) return
+    if (!await askConfirm(`اعتماد ${ids.length} جلسة أنهاها التمريض؟ بعد الاعتماد تُقفل كل جلسة وتُحتسب تكلفتها وتصبح للقراءة فقط.`, { title: 'اعتماد جماعي', confirmLabel: `اعتماد ${ids.length} جلسة` })) return
+    setFailures([])
+    await run('bulk', (result: { approved: number[]; failed: unknown[] }) => result.failed.length
+      ? `تم اعتماد ${result.approved.length} من ${ids.length} جلسة؛ لم تُعتمد ${result.failed.length} (الأسباب أدناه).`
+      : `تم اعتماد ${result.approved.length} جلسة وقفلها واحتساب تكلفتها.`, async () => {
+      const result = await api<{ approved: number[]; failed: Array<{ sessionId: number; sessionNo?: string | null; reason: string }> }>('/api/sessions/approve-bulk', { method: 'POST', body: JSON.stringify({ sessionIds: ids, notes: 'اعتماد جماعي من قائمة ينتظر قرارك' }) }, auth.token)
+      setFailures(result.failed)
+      setSelected(new Set())
+      return result
+    })
+  }
+
   const acknowledge = (notificationId: number) =>
     run(`c${notificationId}`, 'تم تأكيد مراجعة النتيجة الحرجة', () => api(`/api/enterprise/lab/critical/${notificationId}/ack`, { method: 'POST', body: JSON.stringify({ notes: 'مراجعة الطبيب' }) }, auth.token))
 
@@ -54,6 +88,22 @@ function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: Auth
       </div>
       {message && <div className="mt-3 rounded-2xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">{message}</div>}
       {error && <div className="mt-3 rounded-2xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
+      {failures.length > 0 && (
+        <ul className="mt-2 grid gap-1 rounded-2xl bg-amber-50 p-3 text-xs font-bold text-amber-800">
+          {failures.map((item) => <li key={item.sessionId}>{item.sessionNo || `#${item.sessionId}`}: {item.reason}</li>)}
+        </ul>
+      )}
+      {data.canApprove && approvable.length > 1 && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3 py-2">
+          <label className="flex items-center gap-2 text-sm font-black text-emerald-900">
+            <input type="checkbox" className="h-4 w-4" checked={allSelected} onChange={() => setSelected(allSelected ? new Set() : new Set(approvable))} />
+            تحديد كل الجلسات المنتهية ({approvable.length})
+          </label>
+          <button type="button" className="btn-primary" disabled={busyKey === 'bulk' || !approvable.some((id) => selected.has(id))} onClick={approveSelected}>
+            {busyKey === 'bulk' ? 'جاري الاعتماد...' : `اعتماد المحدد (${approvable.filter((id) => selected.has(id)).length})`}
+          </button>
+        </div>
+      )}
       {data.total === 0 ? (
         <p className="mt-4 rounded-2xl bg-emerald-50 p-4 text-center text-sm font-bold text-emerald-700">لا يوجد ما ينتظر قرارك الآن.</p>
       ) : (
@@ -75,12 +125,17 @@ function DoctorInbox({ auth, onSessionEdit, onLabEdit, onChanged }: { auth: Auth
             const readings = Number(row.readingCount ?? 0)
             return (
               <div key={`s${id}`} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-3">
-                <div>
+                <div className="flex items-start gap-2">
+                  {data.canApprove && approvable.length > 1 && (approvable.includes(id)
+                    ? <input type="checkbox" className="mt-1 h-4 w-4 shrink-0" aria-label={`تحديد ${rowText(row, 'patientName')}`} checked={selected.has(id)} onChange={() => toggle(id)} />
+                    : <span className="w-4 shrink-0" />)}
+                  <div>
                   {rowText(row, 'statusCode') === 'WAITING_DOCTOR_APPROVAL'
                     ? <span className="ml-2 rounded-full bg-rose-600 px-2 py-0.5 text-xs font-black text-white">أنهاها التمريض — بانتظار اعتمادك</span>
                     : <span className="ml-2 rounded-full bg-amber-500 px-2 py-0.5 text-xs font-black text-white">جلسة جارية</span>}
                   <b>{rowText(row, 'patientName')}</b>
                   <span className="block text-xs font-bold text-amber-800">{rowText(row, 'sessionNo')} — قراءات {readings}{Number(row.complicationCount ?? 0) > 0 ? ` — مضاعفات ${rowText(row, 'complicationCount')}` : ''}{row.elapsedMinutes != null ? ` — منذ ${rowText(row, 'elapsedMinutes')} دقيقة` : ''}</span>
+                  </div>
                 </div>
                 <div className="flex gap-2">
                   <button type="button" className="btn-secondary" onClick={() => onSessionEdit(id)}>فتح</button>

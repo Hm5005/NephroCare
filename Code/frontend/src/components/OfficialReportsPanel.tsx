@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/api'
-import { openAuthorizedDocument, todayInput } from '../lib/shared'
+import { downloadAuthorizedFile, openAuthorizedDocument, todayInput } from '../lib/shared'
 import type { AuthState, PatientListItem, PatientLookups } from '../types'
 
 // The server decides which reports a user may open and what each one needs (period, doctor, patient).
@@ -77,8 +77,8 @@ export function OfficialReportsPanel({ auth }: { auth: AuthState }) {
     try {
       if (kind === 'print') await openAuthorizedDocument(auth, `/api/enterprise/reports/official/${code}?${params}`)
       else {
-        params.set('format', 'CSV')
-        await openAuthorizedDocument(auth, `/api/enterprise/reports/export/${code}?${params}`, `${code}-${todayInput()}.csv`)
+        params.set('format', 'XLSX')
+        await downloadAuthorizedFile(auth, `/api/enterprise/reports/export/${code}?${params}`, `${code}-${todayInput()}.xlsx`)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر فتح التقرير')

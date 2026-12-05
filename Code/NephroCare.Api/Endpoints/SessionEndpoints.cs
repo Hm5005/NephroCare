@@ -23,6 +23,7 @@ public static class SessionEndpoints
         group.MapDelete("/{id:long}", CancelAsync);
         group.MapPost("/{id:long}/end", EndAsync);
         group.MapPost("/{id:long}/approve", ApproveAsync);
+        group.MapPost("/approve-bulk", ApproveBulkAsync);
         group.MapPost("/{id:long}/reopen", ReopenAsync);
 
         return app;
@@ -408,6 +409,9 @@ ELSE IF @GroupID IS NOT NULL
 
     private static Task<IResult> ApproveAsync(HttpContext ctx, Db db, long id, SessionTransitionRequest? request) =>
         SessionLifecycle.ApproveAsync(ctx, db, id, request?.Notes, EnterpriseEndpoints.RecalculateSessionCostCoreAsync);
+
+    private static Task<IResult> ApproveBulkAsync(HttpContext ctx, Db db, BulkApproveRequest request) =>
+        SessionLifecycle.ApproveManyAsync(ctx, db, request.SessionIds, request.Notes, EnterpriseEndpoints.RecalculateSessionCostCoreAsync);
 
     private static Task<IResult> ReopenAsync(HttpContext ctx, Db db, long id, ReopenSessionRequest request) =>
         SessionLifecycle.ReopenAsync(ctx, db, id, request.Reason);

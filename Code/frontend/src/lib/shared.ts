@@ -30,6 +30,26 @@ export async function openAuthorizedDocument(auth: AuthState, path: string, file
   }
 }
 
+/** Downloads a file (Excel...) from an authorized API path straight to the user's downloads folder. */
+export async function downloadAuthorizedFile(auth: AuthState, path: string, fallbackName: string) {
+  const response = await fetch(path, { headers: { Authorization: `Bearer ${auth.token}` } })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { message?: string } | null
+    throw new Error(body?.message || 'تعذر تنزيل الملف')
+  }
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const match = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(disposition)
+  const name = match ? decodeURIComponent(match[1] ?? match[2]) : fallbackName
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000)
+}
+
 export function formatCell(value: string | number | boolean | null | undefined) {
   if (value === null || value === undefined || value === '') return '-'
   if (typeof value === 'boolean') return value ? 'نعم' : 'لا'

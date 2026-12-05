@@ -67,6 +67,7 @@ public sealed record SaveSessionRequest(
 
 public sealed record ReopenSessionRequest(string Reason);
 public sealed record SessionTransitionRequest(string? Notes);
+public sealed record BulkApproveRequest(List<long>? SessionIds, string? Notes);
 
 public sealed record PrescriptionForm(
     int? DialysisTimeMinutes,

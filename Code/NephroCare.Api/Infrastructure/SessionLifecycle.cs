@@ -19,7 +19,7 @@ namespace NephroCare.Api.Infrastructure;
 /// </summary>
 public static class SessionLifecycle
 {
-    private sealed record SessionState(long SessionId, int PatientId, DateTime SessionDate, string StatusCode, int ReadingCount);
+    private sealed record SessionState(long SessionId, int PatientId, DateTime SessionDate, string StatusCode, int ReadingCount, string? SessionNo);
 
     // ---------- end (nurse): the patient is off the machine, the doctor still has to approve ----------
     public static async Task<IResult> EndAsync(HttpContext ctx, Db db, long sessionId, string? notes)
@@ -59,18 +59,62 @@ WHERE DialysisSessionID = @ID;", ("@ID", sessionId));
     public static async Task<IResult> ApproveAsync(HttpContext ctx, Db db, long sessionId, string? notes, Func<SqlConnection, SqlTransaction, long, Task> recalculateCost)
     {
         if (!ctx.User.HasPermission("SESSION.APPROVE")) return PermissionExtensions.ForbiddenArabic();
+        var outcome = await ApproveOneAsync(ctx, db, sessionId, notes, recalculateCost, waitingOnly: false);
+        return outcome.Code switch
+        {
+            ApproveCode.Approved => Results.Ok(new { success = true, message = outcome.Message }),
+            ApproveCode.NotFound => NotFound(),
+            ApproveCode.Forbidden => PermissionExtensions.ForbiddenArabic(),
+            _ => Bad(outcome.Message)
+        };
+    }
 
+    /// <summary>
+    /// Approves several sessions the nurses have ended, each in its own transaction: one session that cannot be
+    /// approved (another doctor's patient, already approved, re-opened meanwhile) does not stop the others.
+    /// Only WAITING_DOCTOR_APPROVAL sessions qualify; a session still running is approved one at a time.
+    /// </summary>
+    public static async Task<IResult> ApproveManyAsync(HttpContext ctx, Db db, IReadOnlyCollection<long>? sessionIds, string? notes, Func<SqlConnection, SqlTransaction, long, Task> recalculateCost)
+    {
+        if (!ctx.User.HasPermission("SESSION.APPROVE")) return PermissionExtensions.ForbiddenArabic();
+        var ids = (sessionIds ?? []).Where(id => id > 0).Distinct().ToList();
+        if (ids.Count == 0) return Bad("اختر جلسة واحدة على الأقل.");
+        if (ids.Count > 200) return Bad("الحد الأقصى 200 جلسة في المرة الواحدة.");
+
+        var approved = new List<long>();
+        var failed = new List<object>();
+        foreach (var id in ids)
+        {
+            var outcome = await ApproveOneAsync(ctx, db, id, notes ?? "اعتماد جماعي", recalculateCost, waitingOnly: true);
+            if (outcome.Code == ApproveCode.Approved) approved.Add(id);
+            else failed.Add(new { sessionId = id, sessionNo = outcome.SessionNo, reason = outcome.Message });
+        }
+
+        var message = failed.Count == 0
+            ? $"تم اعتماد {approved.Count} جلسة وقفلها واحتساب تكلفتها."
+            : $"تم اعتماد {approved.Count} من {ids.Count} جلسة؛ لم تُعتمد {failed.Count}.";
+        return Results.Ok(new { success = true, message, data = new { approved, failed } });
+    }
+
+    private enum ApproveCode { Approved, NotFound, Forbidden, Invalid }
+    private sealed record ApproveOutcome(ApproveCode Code, string Message, string? SessionNo = null);
+
+    private static async Task<ApproveOutcome> ApproveOneAsync(HttpContext ctx, Db db, long sessionId, string? notes, Func<SqlConnection, SqlTransaction, long, Task> recalculateCost, bool waitingOnly)
+    {
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();
         try
         {
             var s = await LoadForUpdateAsync(conn, tx, sessionId);
-            if (s is null) return NotFound();
-            if (!await CanApproveAsync(conn, tx, ctx, sessionId)) return PermissionExtensions.ForbiddenArabic();
+            if (s is null) return new(ApproveCode.NotFound, "الجلسة غير موجودة.");
+            if (!await CanApproveAsync(conn, tx, ctx, sessionId)) return new(ApproveCode.Forbidden, "ليست من مرضاك.", s.SessionNo);
+            if (s.StatusCode == "APPROVED") return new(ApproveCode.Invalid, "الجلسة معتمدة مسبقًا.", s.SessionNo);
+            if (waitingOnly && s.StatusCode != "WAITING_DOCTOR_APPROVAL")
+                return new(ApproveCode.Invalid, "لم يُنهها الممرض بعد؛ اعتمدها من ملف الجلسة.", s.SessionNo);
             if (s.StatusCode is not ("OPEN" or "WAITING_DOCTOR_APPROVAL"))
-                return Bad(s.StatusCode == "APPROVED" ? "الجلسة معتمدة مسبقًا." : "لا يمكن اعتماد إلا جلسة مفتوحة أو بانتظار الاعتماد.");
-            if (s.ReadingCount == 0) return Bad("لا يمكن الاعتماد قبل تسجيل قراءة تمريضية واحدة على الأقل.");
+                return new(ApproveCode.Invalid, "لا يمكن اعتماد إلا جلسة مفتوحة أو بانتظار الاعتماد.", s.SessionNo);
+            if (s.ReadingCount == 0) return new(ApproveCode.Invalid, "لا يمكن الاعتماد قبل تسجيل قراءة تمريضية واحدة على الأقل.", s.SessionNo);
 
             var staffId = StaffId(ctx);
             await ExecAsync(conn, tx, @"
@@ -89,7 +133,7 @@ WHERE DialysisSessionID = @ID;", ("@ID", sessionId), ("@StaffID", staffId > 0 ? 
             await AuditWriter.WriteAsync(conn, ctx, "SESSION_APPROVE", "dialysis.DialysisSessions", sessionId.ToString(),
                 s.StatusCode == "OPEN" ? "مفتوحة" : "بانتظار الاعتماد", notes ?? "اعتماد الجلسة وقفلها", tx);
             await tx.CommitAsync();
-            return Results.Ok(new { success = true, message = "تم اعتماد الجلسة وقفلها واحتساب التكلفة." });
+            return new(ApproveCode.Approved, "تم اعتماد الجلسة وقفلها واحتساب التكلفة.", s.SessionNo);
         }
         catch
         {
@@ -226,14 +270,15 @@ WHERE ds.DialysisSessionID = @ID AND m.DeviceStatusID = 2
         // UPDLOCK: two people pressing "end"/"approve" at the same moment are applied one after the other.
         cmd.CommandText = @"
 SELECT ds.DialysisSessionID, ds.PatientID, ds.SessionDate, st.StatusCode,
-       (SELECT COUNT(*) FROM dialysis.SessionReadings r WHERE r.DialysisSessionID = ds.DialysisSessionID) AS ReadingCount
+       (SELECT COUNT(*) FROM dialysis.SessionReadings r WHERE r.DialysisSessionID = ds.DialysisSessionID) AS ReadingCount,
+       ds.SessionNo
 FROM dialysis.DialysisSessions ds WITH (UPDLOCK, ROWLOCK)
 INNER JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID = ds.SessionStatusID
 WHERE ds.DialysisSessionID = @ID;";
         cmd.Parameters.AddWithValue("@ID", sessionId);
         await using var reader = await cmd.ExecuteReaderAsync();
         if (!await reader.ReadAsync()) return null;
-        return new SessionState(reader.GetInt64(0), reader.GetInt32(1), Convert.ToDateTime(reader.GetValue(2)), reader.GetString(3), reader.GetInt32(4));
+        return new SessionState(reader.GetInt64(0), reader.GetInt32(1), Convert.ToDateTime(reader.GetValue(2)), reader.GetString(3), reader.GetInt32(4), reader.IsDBNull(5) ? null : reader.GetString(5));
     }
 
     private static Task MarkDailyAttendanceAsync(SqlConnection conn, SqlTransaction tx, SessionState s, string attendanceCode, string? note, int userId) =>
