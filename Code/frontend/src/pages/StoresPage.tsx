@@ -1,6 +1,6 @@
 import { CheckCircle2, Edit3, Plus, Printer, Trash2, Zap } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Panel, SectionRows } from '../components/shared'
+import { Notice, PageHeader, Panel, SectionRows, TabBar } from '../components/shared'
 import { api } from '../lib/api'
 import { escapeHtml } from '../lib/shared'
 import type { ApiRow, AuthState, DashboardDrilldown, OperationsLookups, StoreItemFilters, StoreItemForm } from '../types'
@@ -717,7 +717,7 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
         <Panel>
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
-              <h3 className="text-xl font-black text-slate-900">{isEditing ? `✏️ تعديل ${title} (متعدد الأصناف)` : `${title} متعدد الأصناف`}</h3>
+              <h3 className="text-xl font-black text-slate-900">{isEditing ? `تعديل ${title} (متعدد الأصناف)` : `${title} متعدد الأصناف`}</h3>
               <p className="text-sm font-bold text-slate-500 mt-1">{description}</p>
             </div>
             {isEditing && (
@@ -945,7 +945,7 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
                   <b className="text-xl font-black text-emerald-900">{totalVoucherCost.toFixed(2)} د.ل</b>
                 </div>
                 <button type="submit" className="btn-primary px-8 py-3 text-base font-black">
-                  {isEditing ? '💾 حفظ تعديلات السند' : 'حفظ السند كمسودة'}
+                  {isEditing ? 'حفظ تعديلات السند' : 'حفظ السند كمسودة'}
                 </button>
                 {isEditing && (
                   <button type="button" onClick={cancelVoucherEdit} className="btn-secondary">
@@ -1067,37 +1067,22 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
 
   return (
     <div className="grid gap-6">
-      {!formOnly && <Panel>
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          <div>
-            <h2 className="text-xl font-black">إدارة المخازن</h2>
-            <p className="mt-1 text-sm text-slate-500">قسم مستقل لإدارة الأصناف، الموردين، التوريد، الصرف، الحركة، التنبيهات، وتقارير التكلفة والاستهلاك.</p>
-          </div>
-        </div>
-        {/* Two-level navigation: a few groups, then the screens inside the chosen group. */}
-        <div className="mt-4 flex flex-wrap gap-2 border-b border-slate-100 pb-3">
-          {visibleStoreGroups.map((group) => (
-            <button key={group.id} type="button" onClick={() => setScreen(group.screens[0])} className={`rounded-2xl px-4 py-2 text-sm font-black ${activeStoreGroup?.id === group.id ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>{group.label}</button>
-          ))}
-        </div>
-        {activeStoreGroup && activeStoreGroup.screens.length > 1 && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {activeStoreGroup.screens.map((id) => (
-              <button key={id} type="button" onClick={() => setScreen(id)} className={screen === id ? 'btn-primary' : 'btn-secondary'}>{screenLabels[id]}</button>
-            ))}
-          </div>
-        )}
-        {message && <div className="mt-4 rounded-2xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">{message}</div>}
-        {error && <div className="mt-4 whitespace-pre-line rounded-2xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
-      </Panel>}
-      {formOnly && (message || error) && <div className={`whitespace-pre-line rounded-2xl p-3 text-sm font-bold ${error ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{error || message}</div>}
+      {!formOnly && (
+        <PageHeader title="إدارة المخازن" description="الأصناف والموردون، التوريد للمخزن الرئيسي، الصرف والتحويل وتحميل الصيدلية، الجرد والتسويات، التنبيهات، وتقارير الرصيد والتكلفة.">
+          {/* Two-level navigation: a few groups, then the screens inside the chosen group. */}
+          <TabBar tabs={visibleStoreGroups.map((group) => [group.id, group.label] as const)} active={activeStoreGroup?.id} onChange={(id) => setScreen(visibleStoreGroups.find((group) => group.id === id)!.screens[0])} />
+          {activeStoreGroup && activeStoreGroup.screens.length > 1 && <TabBar secondary tabs={activeStoreGroup.screens.map((id) => [id, screenLabels[id]] as const)} active={screen as StoreScreen} onChange={setScreen} />}
+          <Notice message={message} error={error} />
+        </PageHeader>
+      )}
+      {formOnly && <Notice message={message} error={error} />}
 
       {screen === 'dashboard' && <div className="grid gap-6 xl:grid-cols-2"><Panel><SectionRows title="مؤشرات المخزون" rows={dashboard?.kpis ?? []} /><SectionRows title="الأصناف الحرجة" rows={dashboard?.items ?? []} /></Panel><Panel><SectionRows title="الأصناف قاربت الانتهاء" rows={dashboard?.expiringBatches ?? []} /><SectionRows title="آخر حركة مخزنية" rows={dashboard?.recentMovements ?? []} /></Panel></div>}
 
       {screen === 'itemForm' && <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
-            <h3 className="text-xl font-black text-slate-900">{editingItemId ? '✏️ تعديل بطاقة صنف طبي' : 'بطاقة تعريف صنف طبي جديد'}</h3>
+            <h3 className="text-xl font-black text-slate-900">{editingItemId ? 'تعديل بطاقة صنف طبي' : 'بطاقة تعريف صنف طبي جديد'}</h3>
             <p className="text-xs font-bold text-slate-500">أدخل مواصفات الصنف، نوعه، حدود المخزون، وخيارات تتبع الصلاحية والتشغيلات.</p>
           </div>
           {editingItemId && (
@@ -1135,7 +1120,7 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
           }))
         }}><div className="grid gap-3 md:grid-cols-4"><input className="input" value={itemForm.itemCode} onChange={(e) => setItemForm({ ...itemForm, itemCode: e.target.value })} placeholder="رقم/كود الصنف - اختياري" /><input className="input" value={itemForm.itemNameAr} onChange={(e) => setItemForm({ ...itemForm, itemNameAr: e.target.value })} placeholder="الاسم العربي" /><input className="input" value={itemForm.itemNameEn} onChange={(e) => setItemForm({ ...itemForm, itemNameEn: e.target.value })} placeholder="الاسم الإنجليزي" /><select className="input" value={itemForm.itemTypeCode} onChange={(e) => setItemForm({ ...itemForm, itemTypeCode: e.target.value })}><option value="MEDICATION">دواء</option><option value="DIALYSIS_CONSUMABLE">مستهلكات جلسات الغسيل</option><option value="CONCENTRATE">محاليل ومركزات</option><option value="LAB">مختبر</option><option value="STERILIZATION">نظافة وتعقيم</option></select></div><div className="grid gap-3 md:grid-cols-4"><select className="input" value={itemForm.itemCategoryId} onChange={(e) => setItemForm({ ...itemForm, itemCategoryId: Number(e.target.value) || '' })}><option value="">التصنيف</option>{lookups?.categories.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><select className="input" value={itemForm.unitId} onChange={(e) => setItemForm({ ...itemForm, unitId: Number(e.target.value) || '' })}><option value="">الوحدة الأساسية</option>{lookups?.units.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><input className="input" value={itemForm.barcode} onChange={(e) => setItemForm({ ...itemForm, barcode: e.target.value })} placeholder="الباركود" /><input className="input" value={itemForm.imagePath} onChange={(e) => setItemForm({ ...itemForm, imagePath: e.target.value })} placeholder="مسار صورة الصنف" /></div><div className="grid gap-3 md:grid-cols-5"><input className="input" value={itemForm.manufacturerName} onChange={(e) => setItemForm({ ...itemForm, manufacturerName: e.target.value })} placeholder="الشركة المصنعة" /><input className="input" value={itemForm.originCountry} onChange={(e) => setItemForm({ ...itemForm, originCountry: e.target.value })} placeholder="بلد المنشأ" /><input className="input" type="number" value={itemForm.minStockQty} onChange={(e) => setItemForm({ ...itemForm, minStockQty: Number(e.target.value) || '' })} placeholder="الحد الأدنى" /><input className="input" type="number" value={itemForm.maxStockQty} onChange={(e) => setItemForm({ ...itemForm, maxStockQty: Number(e.target.value) || '' })} placeholder="الحد الأعلى" /><input className="input" type="number" value={itemForm.reorderPointQty} onChange={(e) => setItemForm({ ...itemForm, reorderPointQty: Number(e.target.value) || '' })} placeholder="نقطة إعادة الطلب" /></div><textarea className="input min-h-24" value={itemForm.notesText} onChange={(e) => setItemForm({ ...itemForm, notesText: e.target.value })} placeholder="ملاحظات الصنف" /><div className="flex flex-wrap gap-4 text-sm font-bold"><label><input className="ml-2" type="checkbox" checked={itemForm.isBatchTracked} onChange={(e) => setItemForm({ ...itemForm, isBatchTracked: e.target.checked })} />تتبع التشغيلات</label><label><input className="ml-2" type="checkbox" checked={itemForm.isExpiryTracked} onChange={(e) => setItemForm({ ...itemForm, isExpiryTracked: e.target.checked })} />تتبع الصلاحية</label></div><div className="flex flex-wrap items-center gap-3">
             <button className="btn-primary w-fit px-8">
-              {editingItemId ? '💾 حفظ تعديلات الصنف' : 'حفظ بطاقة الصنف'}
+              {editingItemId ? 'حفظ تعديلات الصنف' : 'حفظ بطاقة الصنف'}
             </button>
             {editingItemId && (
               <button type="button" onClick={cancelItemEdit} className="btn-secondary">
@@ -1230,7 +1215,7 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
         <div className="grid gap-6">
           {formOnly === 'supplier' && <Panel>
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-black text-slate-900">{editingSupplierId ? '✏️ تعديل بيانات مورد' : 'إضافة مورد جديد'}</h3>
+              <h3 className="text-lg font-black text-slate-900">{editingSupplierId ? 'تعديل بيانات مورد' : 'إضافة مورد جديد'}</h3>
               {editingSupplierId && (
                 <button type="button" onClick={cancelSupplierEdit} className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-black text-slate-700 hover:bg-slate-200">
                   إلغاء التعديل
@@ -1263,7 +1248,7 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
               <textarea className="input min-h-20" value={supplier.notes} onChange={(e) => setSupplier({ ...supplier, notes: e.target.value })} placeholder="ملاحظات وشروط التوريد" />
               <div className="flex flex-wrap items-center gap-2">
                 <button className="btn-primary">
-                  {editingSupplierId ? '💾 حفظ تعديلات المورد' : 'إضافة المورد'}
+                  {editingSupplierId ? 'حفظ تعديلات المورد' : 'إضافة المورد'}
                 </button>
                 {editingSupplierId && (
                   <button type="button" onClick={cancelSupplierEdit} className="btn-secondary">

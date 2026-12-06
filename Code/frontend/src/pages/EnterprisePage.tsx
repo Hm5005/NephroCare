@@ -1,8 +1,8 @@
 import { Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { MiniMetric, Panel } from '../components/shared'
+import { MiniMetric, Notice, PageHeader, Panel, TabBar } from '../components/shared'
 import { api } from '../lib/api'
-import { APP_NAME, formatCell, todayInput } from '../lib/shared'
+import { formatCell, todayInput } from '../lib/shared'
 import type { ApiRow, AuthState, DashboardDrilldown, EnterpriseTab, Page } from '../types'
 import { OfficialReportsPanel } from '../components/OfficialReportsPanel'
 import { columnLabel, isTechnicalColumn, valueLabel } from '../lib/labels'
@@ -12,15 +12,15 @@ import { GroupSelect, PatientPicker, SessionPicker } from '../components/Pickers
 // the metrics here jump there instead of duplicating them as tabs.
 export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState; onNavigate: (page: Page, drilldown?: DashboardDrilldown) => void }) {
   const enterpriseTabs: Array<[EnterpriseTab, string]> = [
-    ['overview', '1. القيادة'],
-    ['scheduling', '2. المجموعات والجدولة'],
-    ['patients', '3. المرضى EMR'],
-    ['lab', '4. المختبر LIS'],
-    ['infection', '5. مكافحة العدوى'],
-    ['costing', '6. التكلفة'],
-    ['reports', '7. التقارير'],
-    ['audit', '8. سجل النظام'],
-    ['system', '9. الاعتمادية'],
+    ['overview', 'القيادة'],
+    ['scheduling', 'المجموعات والجدولة'],
+    ['patients', 'المرضى'],
+    ['lab', 'المختبر'],
+    ['infection', 'مكافحة العدوى'],
+    ['costing', 'التكلفة'],
+    ['reports', 'التقارير'],
+    ['audit', 'سجل النظام'],
+    ['system', 'الاعتمادية'],
   ]
   const [tab, setTab] = useState<EnterpriseTab>('overview')
   const [overview, setOverview] = useState<Record<string, any> | null>(null)
@@ -82,44 +82,24 @@ export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState
 
   return (
     <div className="grid gap-6">
-      <section className="overflow-hidden rounded-[28px] border border-sky-100 bg-white shadow-sm">
-        <div className="bg-gradient-to-l from-slate-950 via-sky-900 to-emerald-700 p-6 text-white">
-          <p className="text-xs font-black text-cyan-100">مركز تشغيل منصة مِراس</p>
-          <h2 className="mt-2 text-2xl font-black">{APP_NAME}</h2>
-          <p className="mt-2 max-w-4xl text-sm leading-7 text-cyan-50">
-            تجمع هذه الشاشة عمليات المتابعة والاعتماد والحوكمة في مكان واحد، وتعرض مؤشرات المرضى والجلسات والمختبر والمخزون والتكلفة مع الانتقال المباشر إلى كل وحدة تشغيلية.
-          </p>
-        </div>
-        <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-7">
-          <MiniMetric label="المرضى النشطون" value={Number(kpis.activePatients ?? 0)} onClick={() => setTab('patients')} />
-          <MiniMetric label="جلسات اليوم" value={Number(kpis.todaySessions ?? 0)} onClick={() => onNavigate('sessions', { sessionsDate: todayInput() })} />
-          <MiniMetric label="بانتظار الاعتماد" value={Number(kpis.waitingApprovalSessions ?? 0)} onClick={() => onNavigate('sessions', { sessionsDate: todayInput() })} />
-          <MiniMetric label="تحاليل حرجة" value={Number(kpis.unreviewedCriticalLabs ?? 0)} onClick={() => setTab('lab')} />
-          <MiniMetric label="مخزون حرج" value={Number(kpis.criticalStockItems ?? 0)} onClick={() => onNavigate('stores', { storesScreen: 'alerts' })} />
-          <MiniMetric label="أجهزة متوقفة" value={Number(kpis.stoppedMachines ?? 0)} onClick={() => setTab('system')} />
+      <PageHeader title="مركز التشغيل العام" description="متابعة واعتمادات وحوكمة في مكان واحد: المرضى، الجدولة، المختبر، العدوى، التكلفة، التقارير، وسجل النظام. اضغط أي مؤشر لفتح تفاصيله.">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-7">
+          <MiniMetric label="المرضى النشطون" value={Number(kpis.activePatients ?? 0)} onClick={() => setTab('patients')} />
+          <MiniMetric label="جلسات اليوم" value={Number(kpis.todaySessions ?? 0)} onClick={() => onNavigate('sessions', { sessionsDate: todayInput() })} />
+          <MiniMetric label="بانتظار الاعتماد" value={Number(kpis.waitingApprovalSessions ?? 0)} onClick={() => onNavigate('sessions', { sessionsDate: todayInput() })} />
+          <MiniMetric label="تحاليل حرجة" value={Number(kpis.unreviewedCriticalLabs ?? 0)} onClick={() => setTab('lab')} />
+          <MiniMetric label="مخزون حرج" value={Number(kpis.criticalStockItems ?? 0)} onClick={() => onNavigate('stores', { storesScreen: 'alerts' })} />
+          <MiniMetric label="أجهزة متوقفة" value={Number(kpis.stoppedMachines ?? 0)} onClick={() => setTab('system')} />
           <MiniMetric label="تكلفة الشهر" value={Math.round(Number(kpis.monthCost ?? 0))} onClick={() => setTab('costing')} />
         </div>
-      </section>
-
-      {(message || error) && (
-        <div className={`rounded-2xl px-4 py-3 text-sm font-bold ${error ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>
-          {error || message}
-        </div>
-      )}
-
-      <div className="flex gap-2 overflow-x-auto rounded-2xl bg-white p-2 shadow-sm">
-        {enterpriseTabs.map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} className={`shrink-0 rounded-xl px-4 py-2 text-sm font-black ${tab === id ? 'bg-sky-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>
-            {label}
-          </button>
-        ))}
-      </div>
+        <TabBar tabs={enterpriseTabs} active={tab} onChange={setTab} />
+        <Notice message={message} error={error} />
+      </PageHeader>
 
       <Panel>
         <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h3 className="text-xl font-black">{enterpriseTabs.find(([id]) => id === tab)?.[1]}</h3>
-            <p className="mt-1 text-sm text-slate-500">كل جدول هنا قابل لاحقًا للتحويل إلى شاشة مستقلة تفصيلية حسب حجم التشغيل.</p>
           </div>
           <button onClick={() => loadTab(tab)} className="btn-secondary inline-flex items-center justify-center gap-2">
             <Search className="h-4 w-4" />
