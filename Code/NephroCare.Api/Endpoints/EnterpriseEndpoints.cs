@@ -2326,6 +2326,17 @@ ORDER BY a.CreatedAt DESC;", ("@From", fromDate), ("@To", toDate), ("@User", Cle
         new("BAGS", "تقرير شنط الأدوية", new[] { "PHARMACY.VIEW", "REPORT.EXECUTIVE" }),
         new("MACHINE_USAGE", "تقرير استخدام الأجهزة", new[] { "MACHINE.VIEW", "DEVICE.VIEW", "REPORT.EXECUTIVE" }),
         new("EXECUTIVE", "التقرير التنفيذي الشهري", new[] { "REPORT.EXECUTIVE" }, UsesPeriod: false),
+        // Lists (كشوفات) for printing: staff, patients, lab, services, dispensed items, machines, prescriptions.
+        new("STAFF_LIST", "كشف الموظفين", new[] { "STAFF.VIEW", "REPORT.EXECUTIVE" }, UsesPeriod: false),
+        new("PATIENTS_LIST", "كشف المرضى", ClinicalReportPermissions, UsesPeriod: false, UsesDoctor: true),
+        new("LAB_RESULTS_LIST", "كشف التحاليل المنجزة للمرضى", ClinicalReportPermissions, UsesDoctor: true),
+        new("LAB_TESTS_SUMMARY", "كشف إحصائي بالتحاليل المنجزة حسب التحليل", new[] { "LAB.VIEW", "REPORT.VIEW", "REPORT.EXECUTIVE" }),
+        new("SERVICES_PROVIDED", "كشف الخدمات المقدمة للمرضى", ClinicalReportPermissions, UsesDoctor: true),
+        new("DISPENSED_ITEMS", "كشف الأدوية والمستهلكات المصروفة للمرضى", new[] { "PHARMACY.VIEW", "INVENTORY.REPORTS", "REPORT.EXECUTIVE" }),
+        new("DISPENSED_ITEMS_SUMMARY", "إجمالي الأدوية والمستهلكات المصروفة حسب الصنف", new[] { "PHARMACY.VIEW", "INVENTORY.REPORTS", "REPORT.EXECUTIVE" }),
+        new("E_PRESCRIPTIONS", "كشف الوصفات الإلكترونية", new[] { "PHARMACY.VIEW", "PHARMACY.DISPENSE", "REPORT.EXECUTIVE" }),
+        new("MACHINE_SESSIONS", "عدد جلسات الغسيل لكل جهاز", new[] { "MACHINE.VIEW", "DEVICE.VIEW", "REPORT.EXECUTIVE" }),
+        new("MACHINE_MAINTENANCE", "سجل صيانة أجهزة الغسيل", new[] { "MACHINE.VIEW", "DEVICE.VIEW", "MACHINE.MAINTENANCE", "REPORT.EXECUTIVE" }),
     };
 
     // Older names (and the codes stored in reporting.ReportCatalog) mapped to the codes above.
@@ -2588,6 +2599,122 @@ ORDER BY [المطلوب] DESC, lt.TestNameAr", ("@From", fromDate), ("@To", toD
             "BAGS" => await RowsAsync(conn, @"SELECT b.BagNo, p.MedicalRecordNo, p.FullNameAr, b.BagYear, b.BagMonth, b.CurrentDispenseDate, b.NextPickupDate, b.BagTotalCost FROM pharmacy.MonthlyMedicationBags b INNER JOIN core.Patients p ON p.PatientID=b.PatientID WHERE b.CreatedAt BETWEEN @From AND @To ORDER BY b.CreatedAt DESC", ("@From", fromDate), ("@To", toDate)),
             "DEATHS" => await RowsAsync(conn, @"SELECT MedicalRecordNo, FullNameAr, DeceasedAt, CityName FROM core.Patients WHERE IsDeceased=1 AND DeceasedAt BETWEEN @From AND @To ORDER BY DeceasedAt DESC", ("@From", fromDate), ("@To", toDate)),
             "TRANSFERS" => await RowsAsync(conn, @"SELECT p.MedicalRecordNo, p.FullNameAr, t.TransferDate, fd.FullNameAr AS FromDoctor, td.FullNameAr AS ToDoctor, fg.GroupNameAr AS FromGroup, tg.GroupNameAr AS ToGroup, t.TransferReason FROM core.PatientTransferHistory t INNER JOIN core.Patients p ON p.PatientID=t.PatientID LEFT JOIN core.Staff fd ON fd.StaffID=t.FromDoctorStaffID LEFT JOIN core.Staff td ON td.StaffID=t.ToDoctorStaffID LEFT JOIN dialysis.TreatmentGroups fg ON fg.TreatmentGroupID=t.FromTreatmentGroupID LEFT JOIN dialysis.TreatmentGroups tg ON tg.TreatmentGroupID=t.ToTreatmentGroupID WHERE t.TransferDate BETWEEN @From AND @To ORDER BY t.TransferDate DESC", ("@From", fromDate), ("@To", toDate)),
+            "STAFF_LIST" => await RowsAsync(conn, @"
+SELECT s.StaffNo AS [الرقم الوظيفي], s.FullNameAr AS [الاسم], sc.CategoryNameAr AS [الفئة], s.JobTitleAr AS [المسمى الوظيفي],
+       d.DepartmentNameAr AS [القسم], ct.ContractNameAr AS [نوع التعاقد], s.HiringDate AS [تاريخ التعيين], s.MobileNo AS [الهاتف],
+       s.LicenseNo AS [رقم الترخيص], CASE WHEN s.IsActive = 1 THEN N'على رأس العمل' ELSE N'موقوف' END AS [الحالة]
+FROM core.Staff s
+LEFT JOIN ref.StaffCategories sc ON sc.StaffCategoryID = s.StaffCategoryID
+LEFT JOIN core.Departments d ON d.DepartmentID = s.DepartmentID
+LEFT JOIN ref.ContractTypes ct ON ct.ContractTypeID = s.ContractTypeID
+ORDER BY s.IsActive DESC, ISNULL(sc.SortOrder, 99), s.FullNameAr"),
+            "PATIENTS_LIST" => await RowsAsync(conn, @"
+SELECT p.MedicalRecordNo AS [رقم الملف], p.FullNameAr AS [الاسم], p.NationalNo AS [الرقم الوطني], g.GenderNameAr AS [الجنس],
+       DATEDIFF(year, p.DateOfBirth, GETDATE()) AS [العمر], p.MobileNo AS [الهاتف],
+       COALESCE(c.CityNameAr, NULLIF(p.CityName, N'')) AS [المدينة], tg.GroupNameAr AS [المجموعة], doc.FullNameAr AS [الطبيب المسؤول],
+       it.InfectionNameAr AS [العدوى], ps.StatusNameAr AS [حالة الملف], p.FirstDialysisDate AS [أول غسيل]
+FROM core.Patients p
+INNER JOIN ref.PatientStatuses ps ON ps.PatientStatusID = p.PatientStatusID
+LEFT JOIN ref.Genders g ON g.GenderID = p.GenderID
+LEFT JOIN ref.Cities c ON c.CityID = p.CityID
+LEFT JOIN dialysis.TreatmentGroups tg ON tg.TreatmentGroupID = p.CurrentTreatmentGroupID
+LEFT JOIN core.Staff doc ON doc.StaffID = COALESCE(tg.SupervisingDoctorID, p.SupervisingDoctorID)
+LEFT JOIN ref.InfectionTypes it ON it.InfectionTypeID = p.CurrentInfectionTypeID
+WHERE (@DoctorID IS NULL OR COALESCE(tg.SupervisingDoctorID, p.SupervisingDoctorID) = @DoctorID)
+ORDER BY ps.PatientStatusID, p.FullNameAr", ("@DoctorID", doctorId)),
+            "LAB_RESULTS_LIST" => await RowsAsync(conn, @"
+SELECT r.ResultDate AS [التاريخ], p.MedicalRecordNo AS [رقم الملف], p.FullNameAr AS [المريض], lt.TestNameAr AS [التحليل],
+       COALESCE(CONVERT(NVARCHAR(40), CAST(r.NumericValue AS DECIMAL(18,2))), r.TextValue) AS [النتيجة], u.UnitCode AS [الوحدة],
+       CASE WHEN r.IsCritical = 1 THEN N'حرج' WHEN r.IsAbnormal = 1 THEN N'غير طبيعي' ELSE N'طبيعي' END AS [التقييم]
+FROM lab.LabResults r
+INNER JOIN ref.LabTests lt ON lt.LabTestID = r.LabTestID
+LEFT JOIN ref.UnitsOfMeasure u ON u.UnitID = lt.UnitID
+INNER JOIN core.Patients p ON p.PatientID = r.PatientID
+LEFT JOIN dialysis.TreatmentGroups tg ON tg.TreatmentGroupID = p.CurrentTreatmentGroupID
+WHERE r.ResultDate BETWEEN CONVERT(date, @From) AND CONVERT(date, @To) AND (@DoctorID IS NULL OR COALESCE(tg.SupervisingDoctorID, p.SupervisingDoctorID) = @DoctorID)
+ORDER BY r.ResultDate DESC, p.FullNameAr, lt.SortOrder", ("@From", fromDate), ("@To", toDate), ("@DoctorID", doctorId)),
+            "LAB_TESTS_SUMMARY" => await RowsAsync(conn, @"
+SELECT c.CategoryNameAr AS [المجموعة], lt.TestCode AS [الرمز], lt.TestNameAr AS [التحليل], COUNT(*) AS [عدد النتائج],
+       COUNT(DISTINCT r.PatientID) AS [عدد المرضى], SUM(CASE WHEN r.IsAbnormal = 1 THEN 1 ELSE 0 END) AS [غير طبيعي],
+       SUM(CASE WHEN r.IsCritical = 1 THEN 1 ELSE 0 END) AS [حرج]
+FROM lab.LabResults r
+INNER JOIN ref.LabTests lt ON lt.LabTestID = r.LabTestID
+LEFT JOIN ref.LabTestCategories c ON c.LabTestCategoryID = lt.LabTestCategoryID
+WHERE r.ResultDate BETWEEN CONVERT(date, @From) AND CONVERT(date, @To)
+GROUP BY c.CategoryNameAr, c.SortOrder, lt.TestCode, lt.TestNameAr, lt.SortOrder
+ORDER BY ISNULL(c.SortOrder, 99), lt.SortOrder, lt.TestNameAr", ("@From", fromDate), ("@To", toDate)),
+            "SERVICES_PROVIDED" => await RowsAsync(conn, @"
+WITH s AS (SELECT ds.PatientID, COUNT(*) AS Sessions, MAX(ds.SessionDate) AS LastSession
+           FROM dialysis.DialysisSessions ds INNER JOIN ref.DialysisSessionStatuses st ON st.SessionStatusID = ds.SessionStatusID
+           WHERE st.StatusCode IN (N'OPEN', N'IN_PROGRESS', N'COMPLETED', N'WAITING_DOCTOR_APPROVAL', N'APPROVED', N'EMERGENCY_STOP') AND ds.SessionDate BETWEEN CONVERT(date, @From) AND CONVERT(date, @To)
+           GROUP BY ds.PatientID),
+     l AS (SELECT PatientID, COUNT(*) AS Results FROM lab.LabResults WHERE ResultDate BETWEEN CONVERT(date, @From) AND CONVERT(date, @To) GROUP BY PatientID),
+     v AS (SELECT PatientID, COUNT(*) AS Vouchers, SUM(CASE WHEN MedicationBagID IS NOT NULL THEN 1 ELSE 0 END) AS Bags, SUM(ISNULL(TotalCost, 0)) AS Cost
+           FROM inventory.IssueVouchers WHERE IssueStatus = N'APPROVED' AND PatientID IS NOT NULL AND IssueDate BETWEEN @From AND @To GROUP BY PatientID)
+SELECT p.MedicalRecordNo AS [رقم الملف], p.FullNameAr AS [المريض], tg.GroupNameAr AS [المجموعة],
+       ISNULL(s.Sessions, 0) AS [جلسات الغسيل], ISNULL(l.Results, 0) AS [نتائج التحاليل], ISNULL(v.Vouchers, 0) AS [أذونات صرف الأدوية],
+       ISNULL(v.Bags, 0) AS [منها شنط شهرية], CAST(ISNULL(v.Cost, 0) AS DECIMAL(18,3)) AS [تكلفة المصروف], s.LastSession AS [آخر جلسة]
+FROM core.Patients p
+LEFT JOIN s ON s.PatientID = p.PatientID
+LEFT JOIN l ON l.PatientID = p.PatientID
+LEFT JOIN v ON v.PatientID = p.PatientID
+LEFT JOIN dialysis.TreatmentGroups tg ON tg.TreatmentGroupID = p.CurrentTreatmentGroupID
+WHERE (s.PatientID IS NOT NULL OR l.PatientID IS NOT NULL OR v.PatientID IS NOT NULL) AND (@DoctorID IS NULL OR COALESCE(tg.SupervisingDoctorID, p.SupervisingDoctorID) = @DoctorID)
+ORDER BY ISNULL(s.Sessions, 0) DESC, p.FullNameAr", ("@From", fromDate), ("@To", toDate), ("@DoctorID", doctorId)),
+            "DISPENSED_ITEMS" => await RowsAsync(conn, @"
+SELECT v.IssueDate AS [التاريخ], v.IssueVoucherNo AS [رقم الإذن],
+       CASE WHEN v.MedicationBagID IS NOT NULL THEN N'شنطة شهرية' WHEN v.IssueTypeCode = N'PHARMACY_DIRECT' THEN N'صيدلية بوصفة'
+            WHEN v.DialysisSessionID IS NOT NULL THEN N'أثناء الجلسة' ELSE N'صرف لمريض' END AS [نوع الصرف],
+       p.MedicalRecordNo AS [رقم الملف], p.FullNameAr AS [المريض], i.ItemCode AS [رمز الصنف], i.ItemNameAr AS [الصنف],
+       vi.Quantity AS [الكمية], u.UnitNameAr AS [الوحدة], vi.BatchNoSnapshot AS [التشغيلة], v.PrescriptionRef AS [الوصفة],
+       v.ReceivedByName AS [المستلم]
+FROM inventory.IssueVouchers v
+INNER JOIN inventory.IssueVoucherItems vi ON vi.IssueVoucherID = v.IssueVoucherID
+INNER JOIN inventory.InventoryItems i ON i.InventoryItemID = vi.InventoryItemID
+LEFT JOIN ref.UnitsOfMeasure u ON u.UnitID = vi.UnitID
+LEFT JOIN core.Patients p ON p.PatientID = v.PatientID
+WHERE v.IssueStatus = N'APPROVED' AND v.PatientID IS NOT NULL AND v.IssueDate BETWEEN @From AND @To
+ORDER BY v.IssueDate DESC, v.IssueVoucherNo, i.ItemNameAr", ("@From", fromDate), ("@To", toDate)),
+            "DISPENSED_ITEMS_SUMMARY" => await RowsAsync(conn, @"
+SELECT i.ItemCode AS [رمز الصنف], i.ItemNameAr AS [الصنف], SUM(vi.Quantity) AS [الكمية المصروفة], u.UnitNameAr AS [الوحدة],
+       COUNT(DISTINCT v.PatientID) AS [عدد المرضى], COUNT(DISTINCT v.IssueVoucherID) AS [عدد الأذونات],
+       CAST(SUM(vi.Quantity * ISNULL(vi.UnitCost, 0)) AS DECIMAL(18,3)) AS [التكلفة]
+FROM inventory.IssueVouchers v
+INNER JOIN inventory.IssueVoucherItems vi ON vi.IssueVoucherID = v.IssueVoucherID
+INNER JOIN inventory.InventoryItems i ON i.InventoryItemID = vi.InventoryItemID
+LEFT JOIN ref.UnitsOfMeasure u ON u.UnitID = i.UnitID
+WHERE v.IssueStatus = N'APPROVED' AND v.PatientID IS NOT NULL AND v.IssueDate BETWEEN @From AND @To
+GROUP BY i.ItemCode, i.ItemNameAr, u.UnitNameAr
+ORDER BY SUM(vi.Quantity) DESC, i.ItemNameAr", ("@From", fromDate), ("@To", toDate)),
+            "E_PRESCRIPTIONS" => await RowsAsync(conn, @"
+SELECT rx.PrescriptionNo AS [رقم الوصفة], rx.PrescriptionDate AS [التاريخ], p.MedicalRecordNo AS [رقم الملف], p.FullNameAr AS [المريض],
+       doc.FullNameAr AS [الطبيب], (SELECT COUNT(*) FROM pharmacy.PrescriptionItems x WHERE x.PrescriptionID = rx.PrescriptionID) AS [عدد الأصناف],
+       CASE rx.PrescriptionStatus WHEN N'PENDING' THEN N'بانتظار الصرف' WHEN N'DISPENSED' THEN N'صُرفت' WHEN N'PARTIAL' THEN N'صُرفت جزئيا' ELSE N'ملغاة' END AS [الحالة],
+       rx.DispensedAt AS [تاريخ الصرف], rx.CancelReason AS [سبب الإلغاء]
+FROM pharmacy.Prescriptions rx
+INNER JOIN core.Patients p ON p.PatientID = rx.PatientID
+LEFT JOIN core.Staff doc ON doc.StaffID = rx.DoctorStaffID
+WHERE rx.PrescriptionDate BETWEEN @From AND @To
+ORDER BY rx.PrescriptionDate DESC", ("@From", fromDate), ("@To", toDate)),
+            "MACHINE_SESSIONS" => await RowsAsync(conn, @"
+SELECT m.MachineCode AS [رمز الجهاز], m.MachineName AS [الجهاز], st.StatusNameAr AS [الحالة الحالية],
+       COUNT(ds.DialysisSessionID) AS [جلسات الغسيل], COUNT(DISTINCT ds.PatientID) AS [عدد المرضى],
+       SUM(CASE WHEN ss.StatusCode = N'EMERGENCY_STOP' THEN 1 ELSE 0 END) AS [إيقاف طارئ], MAX(ds.SessionDate) AS [آخر جلسة]
+FROM dialysis.DialysisMachines m
+INNER JOIN ref.DeviceStatuses st ON st.DeviceStatusID = m.DeviceStatusID
+LEFT JOIN (dialysis.DialysisSessions ds INNER JOIN ref.DialysisSessionStatuses ss ON ss.SessionStatusID = ds.SessionStatusID AND ss.StatusCode IN (N'OPEN', N'IN_PROGRESS', N'COMPLETED', N'WAITING_DOCTOR_APPROVAL', N'APPROVED', N'EMERGENCY_STOP'))
+       ON ds.MachineID = m.MachineID AND ds.SessionDate BETWEEN CONVERT(date, @From) AND CONVERT(date, @To)
+GROUP BY m.MachineCode, m.MachineName, st.StatusNameAr
+ORDER BY COUNT(ds.DialysisSessionID) DESC, m.MachineCode", ("@From", fromDate), ("@To", toDate)),
+            "MACHINE_MAINTENANCE" => await RowsAsync(conn, @"
+SELECT r.MaintenanceDate AS [التاريخ], m.MachineCode AS [رمز الجهاز], m.MachineName AS [الجهاز], r.MaintenanceType AS [الصيانة],
+       CASE WHEN r.MaintenancePlanID IS NULL THEN N'غير دورية' ELSE N'دورية' END AS [النوع], r.Description AS [ما تم], r.PerformedBy AS [نفذها],
+       CASE r.ResultCode WHEN N'OK' THEN N'سليم' WHEN N'NEEDS_FOLLOW_UP' THEN N'يحتاج متابعة' ELSE N'أوقف عن الخدمة' END AS [النتيجة],
+       r.CostAmount AS [التكلفة], r.NextMaintenanceDate AS [الصيانة القادمة]
+FROM ops.MachineMaintenance r
+INNER JOIN dialysis.DialysisMachines m ON m.MachineID = r.MachineID
+WHERE r.MaintenanceDate BETWEEN @From AND @To
+ORDER BY r.MaintenanceDate DESC", ("@From", fromDate), ("@To", toDate)),
             "EXECUTIVE" => await RowsAsync(conn, "SELECT TOP 100 * FROM reporting.vw_ExecutiveMonthlyKpis ORDER BY KpiYear DESC, KpiMonth DESC"),
             _ => throw new ArgumentOutOfRangeException(nameof(reportCode), reportCode, "Unknown report")
         };

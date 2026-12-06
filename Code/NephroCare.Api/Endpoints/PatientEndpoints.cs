@@ -900,7 +900,7 @@ THEN 1 ELSE 0 END;";
         return Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 1;
     }
 
-    private static bool LimitToAssignedPatients(HttpContext ctx)
+    internal static bool LimitToAssignedPatients(HttpContext ctx)
     {
         return ctx.User.IsInRole("DOCTOR")
             && !ctx.User.HasPermission("PATIENT.VIEW.ALL")

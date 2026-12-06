@@ -32,6 +32,7 @@ BEGIN
         WHEN N'MED_BAG' THEN N'BAG'
         WHEN N'DOCUMENT' THEN N'DOC'
         WHEN N'INV_COUNT' THEN N'CNT'
+        WHEN N'PHARMACY_RX' THEN N'RX'
         ELSE @SequenceCode
     END;
     SET @Padding = 6;
@@ -63,6 +64,7 @@ WHILE
  OR (@SequenceCode = N'TRANSFER' AND EXISTS (SELECT 1 FROM inventory.TransferVouchers WHERE TransferVoucherNo = @Candidate))
  OR (@SequenceCode = N'ADJUSTMENT' AND EXISTS (SELECT 1 FROM inventory.StockAdjustmentVouchers WHERE AdjustmentVoucherNo = @Candidate))
  OR (@SequenceCode = N'DISPOSAL' AND EXISTS (SELECT 1 FROM inventory.DisposalVouchers WHERE DisposalVoucherNo = @Candidate))
+ OR (@SequenceCode = N'PHARMACY_RX' AND EXISTS (SELECT 1 FROM pharmacy.Prescriptions WHERE PrescriptionNo = @Candidate))
 BEGIN
     UPDATE app.NumberSequences
     SET @Next = NextValue = NextValue + 1,

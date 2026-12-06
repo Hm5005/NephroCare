@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Panel, SectionRows } from '../components/shared'
+import { Panel, SectionRows, TabBar } from '../components/shared'
+import { MachineStatisticsPanel, MaintenanceHistoryPanel, MaintenancePlansPanel, MaintenanceSchedulePanel } from '../components/MachineMaintenance'
+import type { MachineOption } from '../components/MachineMaintenance'
 import { api } from '../lib/api'
 import { openAddition } from '../lib/navigation'
 import type { ApiRow, AuthState, LookupItem, MachineForm } from '../types'
@@ -25,6 +27,15 @@ const emptyMachineForm: MachineForm = {
   maintenanceNotes: '',
 }
 
+type MachineTab = 'machines' | 'schedule' | 'history' | 'plans' | 'statistics'
+const machineTabs = [
+  ['machines', 'الأجهزة'],
+  ['schedule', 'جدول الصيانة الدورية'],
+  ['history', 'سجل الصيانة'],
+  ['plans', 'برنامج الصيانة'],
+  ['statistics', 'إحصائيات الأجهزة'],
+] as const
+
 // view 'list': the machines screen. view 'form': the add/edit form, shown only in the additions screen.
 export function MachinesPage({ auth, view = 'list', editId = null }: { auth: AuthState; view?: 'list' | 'form'; editId?: number | null }) {
   const [lookups, setLookups] = useState<{ statuses: LookupItem[]; shifts: LookupItem[] } | null>(null)
@@ -34,6 +45,10 @@ export function MachinesPage({ auth, view = 'list', editId = null }: { auth: Aut
   const [editingId, setEditingId] = useState<number | null>(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [tab, setTab] = useState<MachineTab>('machines')
+  const [plans, setPlans] = useState<ApiRow[]>([])
+  const machineOptions: MachineOption[] = machines.map((m) => ({ id: Number(m.machineID ?? m.machineId), code: String(m.machineCode ?? ''), name: String(m.machineName ?? '') }))
+  const loadPlans = async () => setPlans(await api<ApiRow[]>('/api/machines/maintenance/plans', {}, auth.token))
 
   const load = async () => {
     setLookups(await api<{ statuses: LookupItem[]; shifts: LookupItem[] }>('/api/machines/lookups', {}, auth.token))
@@ -42,6 +57,13 @@ export function MachinesPage({ auth, view = 'list', editId = null }: { auth: Aut
   }
 
   useEffect(() => { load().catch((err) => setError(err.message)) }, [auth.token])
+  useEffect(() => {
+    if (view !== 'list') return
+    // Older databases (before schema 040) have no maintenance program; the machines list still works.
+    const timer = setTimeout(() => loadPlans().catch(() => setPlans([])), 0)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth.token, view])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -105,7 +127,12 @@ export function MachinesPage({ auth, view = 'list', editId = null }: { auth: Aut
           {message && <div className="rounded-2xl bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-700">{message}</div>}
         </div>
         {error && <div className="mt-4 rounded-2xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
+        {view === 'list' && <TabBar tabs={machineTabs} active={tab} onChange={setTab} />}
       </Panel>
+      {view === 'list' && tab === 'schedule' && <MaintenanceSchedulePanel auth={auth} machines={machineOptions} plans={plans} onChanged={() => { load().catch((err) => setError(err.message)); loadPlans().catch(() => undefined) }} />}
+      {view === 'list' && tab === 'history' && <MaintenanceHistoryPanel auth={auth} machines={machineOptions} />}
+      {view === 'list' && tab === 'plans' && <MaintenancePlansPanel auth={auth} machines={machineOptions} plans={plans} onChanged={loadPlans} />}
+      {view === 'list' && tab === 'statistics' && <MachineStatisticsPanel auth={auth} machines={machineOptions} />}
       <div className={view === 'form' ? 'mx-auto grid w-full max-w-3xl gap-6' : 'grid gap-6'}>
         {view === 'form' && <Panel>
           <h3 className="mb-4 text-lg font-black">{editingId ? 'تعديل جهاز' : 'إضافة جهاز'}</h3>
@@ -121,7 +148,7 @@ export function MachinesPage({ auth, view = 'list', editId = null }: { auth: Aut
             <button className="btn-primary">{editingId ? 'تحديث الجهاز' : 'حفظ الجهاز'}</button>
           </form>
         </Panel>}
-        {view === 'list' && <Panel>
+        {view === 'list' && tab === 'machines' && <Panel>
           <div className="mb-3 flex justify-end">{(auth.permissions.includes('MACHINE.MANAGE') || auth.permissions.includes('DEVICE.MANAGE')) && <button type="button" className="btn-primary" onClick={() => openAddition('machine')}>إضافة جهاز</button>}</div>
           <SectionRows title="الأجهزة المسجلة" rows={machines} />
           <div className="grid gap-3 md:grid-cols-3">
@@ -132,7 +159,7 @@ export function MachinesPage({ auth, view = 'list', editId = null }: { auth: Aut
           </div>
         </Panel>}
       </div>
-      {view === 'list' && <Panel><SectionRows title="الأجهزة الشاغرة" rows={reports?.active ?? []} /><SectionRows title="الأجهزة المشغولة" rows={reports?.busy ?? []} /><SectionRows title="الأجهزة المتوقفة" rows={reports?.stopped ?? []} /><SectionRows title="ساعات التشغيل وعدد الجلسات" rows={reports?.usage ?? []} /><SectionRows title="الصيانة القادمة" rows={reports?.maintenanceDue ?? []} /></Panel>}
+      {view === 'list' && tab === 'machines' && <Panel><SectionRows title="الأجهزة الشاغرة" rows={reports?.active ?? []} /><SectionRows title="الأجهزة المشغولة" rows={reports?.busy ?? []} /><SectionRows title="الأجهزة المتوقفة" rows={reports?.stopped ?? []} /><SectionRows title="ساعات التشغيل وعدد الجلسات" rows={reports?.usage ?? []} /><SectionRows title="الصيانة القادمة" rows={reports?.maintenanceDue ?? []} /></Panel>}
     </div>
   )
 }

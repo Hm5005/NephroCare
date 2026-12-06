@@ -26,6 +26,7 @@ export function PharmacyPage({ auth }: { auth: AuthState }) {
   const [pharmacyLocationId, setPharmacyLocationId] = useState<number | null>(null)
   const [stock, setStock] = useState<ApiRow[]>([])
   const [requests, setRequests] = useState<ApiRow[]>([])
+  const [pendingRx, setPendingRx] = useState(0)
   const [search, setSearch] = useState('')
   const [onlyStocked, setOnlyStocked] = useState(false)
   const [lines, setLines] = useState<RequestLine[]>([{ ...emptyLine }])
@@ -38,6 +39,7 @@ export function PharmacyPage({ auth }: { auth: AuthState }) {
     setStock(data.items)
     setPharmacyLocationId(data.pharmacyLocationId)
     if (canSeeRequests) setRequests(await api<ApiRow[]>('/api/pharmacy/requests', {}, auth.token))
+    if (canDispense || auth.permissions.includes('PHARMACY.VIEW')) setPendingRx((await api<ApiRow[]>('/api/pharmacy/prescriptions?status=PENDING', {}, auth.token)).length)
   }
 
   useEffect(() => {
@@ -93,7 +95,7 @@ export function PharmacyPage({ auth }: { auth: AuthState }) {
           <p className="mt-1 text-sm text-slate-500">رصيد الصيدلية الخاص بها، والصرف المباشر بوصفة، وطلبات التحميل من المخزن الرئيسي. الصيدلية لا تستلم من الموردين مباشرة.</p>
         </div>
         <div className="mt-4 flex flex-wrap gap-2 border-b border-slate-100 pb-3">
-          {([['stock', 'أصناف ورصيد الصيدلية'], ...(canDispense || auth.permissions.includes('PHARMACY.VIEW') ? [['dispense', 'الصرف المباشر بوصفة']] as const : []), ['alerts', 'التنبيهات'], ...(canSeeRequests ? [['requests', 'طلبات التحميل من المخزن']] as const : []), ...(canCount ? [['counts', 'جرد الصيدلية']] as const : [])] as ReadonlyArray<readonly [PharmacyTab, string]>).map(([id, label]) => (
+          {([['stock', 'أصناف ورصيد الصيدلية'], ...(canDispense || auth.permissions.includes('PHARMACY.VIEW') ? [['dispense', pendingRx ? `الصرف بوصفة (${pendingRx} بانتظار الصرف)` : 'الصرف بوصفة']] as const : []), ['alerts', 'التنبيهات'], ...(canSeeRequests ? [['requests', 'طلبات التحميل من المخزن']] as const : []), ...(canCount ? [['counts', 'جرد الصيدلية']] as const : [])] as ReadonlyArray<readonly [PharmacyTab, string]>).map(([id, label]) => (
             <button key={id} type="button" onClick={() => setTab(id)} className={`rounded-2xl px-4 py-2 text-sm font-black ${tab === id ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>{label}</button>
           ))}
         </div>

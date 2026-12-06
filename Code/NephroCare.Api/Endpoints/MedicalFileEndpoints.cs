@@ -99,7 +99,7 @@ WHERE h.PatientID=@PatientID
 ORDER BY COALESCE(h.EffectiveFrom, h.TestDate, h.RecordedAt) DESC", patientId, fromDate, toDate);
         if (Any(ctx, "ARCHIVE.OPEN", "PATIENT.ARCHIVE"))
             data["documents"] = await RowsAsync(conn, @"
-SELECT DocumentCode, DocumentTitle, DocumentType, COALESCE(PhysicalFilePath, FilePath) AS FilePath, UploadedAt
+SELECT PatientDocumentID, DocumentCode, DocumentTitle, DocumentType, DocumentDate, IsExternal, SourceFacilityName, COALESCE(PhysicalFilePath, FilePath) AS FilePath, UploadedAt
 FROM core.PatientDocuments
 WHERE PatientID=@PatientID AND IsDeleted=0
 ORDER BY UploadedAt DESC", patientId, fromDate, toDate);

@@ -2206,10 +2206,10 @@ VALUES (@PatientID, @DocumentCode, @DocumentTitle, @DocumentType, @FilePath, @Ph
         cmd.CommandText = @"
 INSERT INTO core.PatientDocuments
 (PatientID, DocumentCode, DocumentTitle, DocumentType, FilePath, FileSizeBytes, UploadedByUserID,
- DocumentDate, SearchKeywords, IsLegalConsent, SignedByPatient, OriginalFileName, FileExtension, PhysicalFilePath)
+ DocumentDate, SearchKeywords, IsLegalConsent, SignedByPatient, OriginalFileName, FileExtension, PhysicalFilePath, IsExternal, SourceFacilityName)
 OUTPUT INSERTED.PatientDocumentID
 VALUES (@PatientID, @DocumentCode, @DocumentTitle, @DocumentType, @FilePath, @FileSizeBytes, @UserID,
-        CONVERT(date, GETDATE()), @SearchKeywords, @IsLegalConsent, @SignedByPatient, @OriginalFileName, @FileExtension, @PhysicalFilePath);";
+        COALESCE(@DocumentDate, CONVERT(date, GETDATE())), @SearchKeywords, @IsLegalConsent, @SignedByPatient, @OriginalFileName, @FileExtension, @PhysicalFilePath, @IsExternal, @SourceFacility);";
         Add(cmd, "@PatientID", patientId);
         Add(cmd, "@DocumentCode", documentCode);
         Add(cmd, "@DocumentTitle", title);
@@ -2217,7 +2217,15 @@ VALUES (@PatientID, @DocumentCode, @DocumentTitle, @DocumentType, @FilePath, @Fi
         Add(cmd, "@FilePath", physicalPath);
         Add(cmd, "@FileSizeBytes", file.Length);
         Add(cmd, "@UserID", GetUserId(ctx));
-        Add(cmd, "@SearchKeywords", $"{patientFileNo} {patientName} {documentType} {title}");
+        // Documents from other centers: where they came from and the date written on them (not the upload date).
+        var sourceFacility = Convert.ToString(form["sourceFacilityName"])?.Trim();
+        var isExternal = ToBool(form["isExternal"]) || !string.IsNullOrWhiteSpace(sourceFacility);
+        DateTime? documentDate = DateTime.TryParse(form["documentDate"], out var dd) ? dd.Date : null;
+        if (documentDate > DateTime.Today) return Results.BadRequest(new { success = false, message = "تاريخ المستند لا يكون في المستقبل" });
+        Add(cmd, "@DocumentDate", documentDate);
+        Add(cmd, "@IsExternal", isExternal);
+        Add(cmd, "@SourceFacility", string.IsNullOrWhiteSpace(sourceFacility) ? null : sourceFacility);
+        Add(cmd, "@SearchKeywords", $"{patientFileNo} {patientName} {documentType} {title} {sourceFacility}".Trim());
         Add(cmd, "@IsLegalConsent", ToBool(form["isLegalConsent"]));
         Add(cmd, "@SignedByPatient", ToBool(form["signedByPatient"]));
         Add(cmd, "@OriginalFileName", file.FileName);

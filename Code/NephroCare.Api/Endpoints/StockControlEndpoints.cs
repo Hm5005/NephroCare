@@ -27,6 +27,7 @@ public static class StockControlEndpoints
     {
         var group = app.MapGroup("/api/inventory").RequireAuthorization().WithTags("Stock control");
         group.MapGet("/stock-alerts", GetStockAlertsAsync);
+        group.MapGet("/expiring", GetExpiringAsync);
         group.MapGet("/counts", GetCountsAsync);
         group.MapGet("/counts/{id:long}", GetCountAsync);
         group.MapPost("/counts/start", StartCountAsync);
@@ -109,6 +110,71 @@ ORDER BY 3, 2, 6;";
         var items = await ReadAsync(cmd);
         var summary = items.GroupBy(r => Convert.ToString(r["kind"])!).ToDictionary(g => g.Key, g => g.Count());
         return Results.Ok(new { success = true, data = new { items, summary, total = items.Count, high = items.Count(r => Convert.ToString(r["severity"]) == "high") } });
+    }
+
+    // ---------------------------------------------------------------- near expiry
+
+    /// <summary>
+    /// Batches with stock that expire within the chosen number of days (and, when asked, those already expired),
+    /// per location, earliest first, with their value, so the store can issue them first or return/dispose them in time.
+    /// </summary>
+    private static async Task<IResult> GetExpiringAsync(HttpContext ctx, Db db, string? scope, int? days, bool? includeExpired, int? locationId, string? search)
+    {
+        var pharmacy = string.Equals(scope, "pharmacy", StringComparison.OrdinalIgnoreCase);
+        if (pharmacy ? !CanPharmacy(ctx) : !CanStores(ctx)) return PermissionExtensions.ForbiddenArabic();
+        var window = Math.Clamp(days ?? 90, 1, 730);
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+;WITH Bal AS
+(
+    SELECT sm.InventoryItemID, sm.InventoryBatchID, sm.InventoryLocationID, SUM(sm.QuantityIn - sm.QuantityOut) AS Qty
+    FROM inventory.StockMovements sm
+    WHERE sm.InventoryBatchID IS NOT NULL
+    GROUP BY sm.InventoryItemID, sm.InventoryBatchID, sm.InventoryLocationID
+    HAVING SUM(sm.QuantityIn - sm.QuantityOut) > 0
+)
+SELECT i.InventoryItemID, i.ItemCode, i.ItemNameAr, u.UnitNameAr, l.InventoryLocationID, l.LocationNameAr,
+       bt.InventoryBatchID, bt.BatchNo, bt.LotNo, bt.ExpiryDate, DATEDIFF(day, CONVERT(date, GETDATE()), bt.ExpiryDate) AS DaysLeft,
+       b.Qty, bt.UnitCost, b.Qty * ISNULL(bt.UnitCost, 0) AS StockValue
+FROM Bal b
+INNER JOIN inventory.InventoryBatches bt ON bt.InventoryBatchID = b.InventoryBatchID
+INNER JOIN inventory.InventoryItems i ON i.InventoryItemID = b.InventoryItemID
+INNER JOIN inventory.InventoryLocations l ON l.InventoryLocationID = b.InventoryLocationID
+LEFT JOIN ref.UnitsOfMeasure u ON u.UnitID = i.UnitID
+WHERE bt.ExpiryDate IS NOT NULL
+  AND l.IsPharmacy = @Pharmacy
+  AND bt.ExpiryDate <= DATEADD(day, @Days, CONVERT(date, GETDATE()))
+  AND (@IncludeExpired = 1 OR bt.ExpiryDate >= CONVERT(date, GETDATE()))
+  AND (@Loc IS NULL OR l.InventoryLocationID = @Loc)
+  AND (@Search IS NULL OR i.ItemNameAr LIKE N'%' + @Search + N'%' OR i.ItemCode LIKE N'%' + @Search + N'%' OR bt.BatchNo LIKE N'%' + @Search + N'%')
+ORDER BY bt.ExpiryDate, i.ItemNameAr;";
+        cmd.Parameters.AddWithValue("@Pharmacy", pharmacy ? 1 : 0);
+        cmd.Parameters.AddWithValue("@Days", window);
+        cmd.Parameters.AddWithValue("@IncludeExpired", includeExpired == true ? 1 : 0);
+        cmd.Parameters.AddWithValue("@Loc", (object?)locationId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@Search", string.IsNullOrWhiteSpace(search) ? DBNull.Value : search.Trim());
+        var items = await ReadAsync(cmd);
+        decimal Sum(Func<Dictionary<string, object?>, bool> f) => items.Where(f).Sum(r => Convert.ToDecimal(r["stockValue"] ?? 0m));
+        int Days(Dictionary<string, object?> r) => Convert.ToInt32(r["daysLeft"]);
+        return Results.Ok(new
+        {
+            success = true,
+            data = new
+            {
+                items,
+                days = window,
+                summary = new
+                {
+                    expired = items.Count(r => Days(r) < 0),
+                    within30 = items.Count(r => Days(r) is >= 0 and <= 30),
+                    later = items.Count(r => Days(r) > 30),
+                    expiredValue = Sum(r => Days(r) < 0),
+                    expiringValue = Sum(r => Days(r) >= 0),
+                }
+            }
+        });
     }
 
     // ---------------------------------------------------------------- counts

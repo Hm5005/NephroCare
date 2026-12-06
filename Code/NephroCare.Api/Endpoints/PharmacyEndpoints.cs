@@ -32,7 +32,7 @@ public static class PharmacyEndpoints
     private static async Task<IResult> GetStockAsync(HttpContext ctx, Db db, string? search)
     {
         // The prescribing doctor sees what the pharmacy has (quantities only, no cost) while writing the monthly prescription.
-        if (!ctx.User.HasPermission("PHARMACY.VIEW") && !ctx.User.HasPermission("PHARMACY.MANAGE") && !ctx.User.HasPermission("PHARMACY.MONTHLY_PRESCRIPTION")) return PermissionExtensions.ForbiddenArabic();
+        if (!ctx.User.HasPermission("PHARMACY.VIEW") && !ctx.User.HasPermission("PHARMACY.MANAGE") && !ctx.User.HasPermission("PHARMACY.MONTHLY_PRESCRIPTION") && !ctx.User.HasPermission("PHARMACY.PRESCRIBE")) return PermissionExtensions.ForbiddenArabic();
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         var pharmacy = await StockLedger.PharmacyLocationAsync(conn, null);
@@ -273,52 +273,7 @@ ORDER BY ii.IssueVoucherItemID;";
         await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();
         try
         {
-            await using var pat = conn.CreateCommand();
-            pat.Transaction = tx;
-            pat.CommandText = "SELECT CurrentTreatmentGroupID FROM core.Patients WHERE PatientID=@ID;";
-            pat.Parameters.AddWithValue("@ID", input.PatientId);
-            await using var patReader = await pat.ExecuteReaderAsync();
-            if (!await patReader.ReadAsync()) throw new BusinessRuleException("المريض غير موجود.");
-            int? groupId = patReader.IsDBNull(0) ? null : Convert.ToInt32(patReader.GetValue(0));
-            await patReader.CloseAsync();
-
-            await using var doc = conn.CreateCommand();
-            doc.Transaction = tx;
-            doc.CommandText = "SELECT COUNT(*) FROM core.Staff WHERE StaffID=@ID;";
-            doc.Parameters.AddWithValue("@ID", input.DoctorStaffId!.Value);
-            if (Convert.ToInt32(await doc.ExecuteScalarAsync()) == 0) throw new BusinessRuleException("الطبيب الواصف غير موجود.");
-
-            var units = new Dictionary<int, int?>();
-            foreach (var line in lines)
-            {
-                await using var chk = conn.CreateCommand();
-                chk.Transaction = tx;
-                chk.CommandText = "SELECT UnitID FROM inventory.InventoryItems WHERE InventoryItemID=@ID AND IsActive=1;";
-                chk.Parameters.AddWithValue("@ID", line.InventoryItemId);
-                var unit = await chk.ExecuteScalarAsync();
-                if (unit is null) throw new BusinessRuleException($"الصنف رقم {line.InventoryItemId} غير موجود أو موقوف.");
-                units[line.InventoryItemId] = unit is DBNull ? null : Convert.ToInt32(unit);
-            }
-
-            var pharmacy = await StockLedger.PharmacyLocationAsync(conn, tx);
-            var issueInput = new IssueVoucherInput(
-                DirectType, input.PatientId, null, input.DoctorStaffId, groupId, pharmacy,
-                "صرف مباشر من الصيدلية" + (string.IsNullOrWhiteSpace(input.Notes) ? "" : " - " + input.Notes.Trim()),
-                lines.Select(l => new IssueVoucherItemInput(l.InventoryItemId, null, Clean(l.DoseText), l.Quantity, units[l.InventoryItemId], null, Clean(l.Notes))).ToArray());
-            var no = await Numbering.NextAsync(conn, "ISSUE_VOUCHER", tx);
-            var id = await OperationsEndpoints.CreateIssueVoucherDraftCoreAsync(conn, tx, ctx, issueInput, no, DirectType, null);
-            await OperationsEndpoints.ApproveIssueVoucherCoreAsync(conn, tx, ctx, id, null);
-
-            await using var upd = conn.CreateCommand();
-            upd.Transaction = tx;
-            upd.CommandText = "UPDATE inventory.IssueVouchers SET ReceivedByName=@Name, ReceiverRelationship=@Rel, PrescriptionRef=@Ref WHERE IssueVoucherID=@ID;";
-            upd.Parameters.AddWithValue("@Name", input.ReceivedByName!.Trim());
-            upd.Parameters.AddWithValue("@Rel", (object?)Clean(input.ReceiverRelationship) ?? DBNull.Value);
-            upd.Parameters.AddWithValue("@Ref", (object?)Clean(input.PrescriptionRef) ?? DBNull.Value);
-            upd.Parameters.AddWithValue("@ID", id);
-            await upd.ExecuteNonQueryAsync();
-
-            await AuditWriter.WriteAsync(conn, ctx, "PHARMACY_DIRECT_DISPENSE", "inventory.IssueVouchers", id.ToString(), null, $"{no} patient={input.PatientId} receiver={input.ReceivedByName!.Trim()}", tx);
+            var (id, no) = await DispenseCoreAsync(conn, tx, ctx, input, lines, "PHARMACY_DIRECT_DISPENSE");
             await tx.CommitAsync();
             return Results.Ok(new { success = true, message = $"تم الصرف بالسند {no} وخصم الأصناف من رصيد الصيدلية.", data = new { issueVoucherId = id, issueNo = no } });
         }
@@ -327,6 +282,62 @@ ORDER BY ii.IssueVoucherItemID;";
             try { await tx.RollbackAsync(); } catch { }
             throw;
         }
+    }
+
+    /// <summary>
+    /// Posts one pharmacy dispense inside the caller's transaction: an approved PHARMACY_DIRECT issue voucher from the
+    /// pharmacy (FEFO, no expired batches, never the stock reserved for prepared bags) with receiver and prescription
+    /// reference. Used by the direct dispense and by dispensing an electronic prescription.
+    /// </summary>
+    internal static async Task<(long Id, string No)> DispenseCoreAsync(SqlConnection conn, SqlTransaction tx, HttpContext ctx, PharmacyDispenseInput input, PharmacyDispenseLine[] lines, string auditAction)
+    {
+        await using var pat = conn.CreateCommand();
+        pat.Transaction = tx;
+        pat.CommandText = "SELECT CurrentTreatmentGroupID FROM core.Patients WHERE PatientID=@ID;";
+        pat.Parameters.AddWithValue("@ID", input.PatientId);
+        await using var patReader = await pat.ExecuteReaderAsync();
+        if (!await patReader.ReadAsync()) throw new BusinessRuleException("المريض غير موجود.");
+        int? groupId = patReader.IsDBNull(0) ? null : Convert.ToInt32(patReader.GetValue(0));
+        await patReader.CloseAsync();
+
+        await using var doc = conn.CreateCommand();
+        doc.Transaction = tx;
+        doc.CommandText = "SELECT COUNT(*) FROM core.Staff WHERE StaffID=@ID;";
+        doc.Parameters.AddWithValue("@ID", input.DoctorStaffId!.Value);
+        if (Convert.ToInt32(await doc.ExecuteScalarAsync()) == 0) throw new BusinessRuleException("الطبيب الواصف غير موجود.");
+
+        var units = new Dictionary<int, int?>();
+        foreach (var line in lines)
+        {
+            await using var chk = conn.CreateCommand();
+            chk.Transaction = tx;
+            chk.CommandText = "SELECT UnitID FROM inventory.InventoryItems WHERE InventoryItemID=@ID AND IsActive=1;";
+            chk.Parameters.AddWithValue("@ID", line.InventoryItemId);
+            var unit = await chk.ExecuteScalarAsync();
+            if (unit is null) throw new BusinessRuleException($"الصنف رقم {line.InventoryItemId} غير موجود أو موقوف.");
+            units[line.InventoryItemId] = unit is DBNull ? null : Convert.ToInt32(unit);
+        }
+
+        var pharmacy = await StockLedger.PharmacyLocationAsync(conn, tx);
+        var issueInput = new IssueVoucherInput(
+            DirectType, input.PatientId, null, input.DoctorStaffId, groupId, pharmacy,
+            "صرف مباشر من الصيدلية" + (string.IsNullOrWhiteSpace(input.Notes) ? "" : " - " + input.Notes.Trim()),
+            lines.Select(l => new IssueVoucherItemInput(l.InventoryItemId, null, Clean(l.DoseText), l.Quantity, units[l.InventoryItemId], null, Clean(l.Notes))).ToArray());
+        var no = await Numbering.NextAsync(conn, "ISSUE_VOUCHER", tx);
+        var id = await OperationsEndpoints.CreateIssueVoucherDraftCoreAsync(conn, tx, ctx, issueInput, no, DirectType, null);
+        await OperationsEndpoints.ApproveIssueVoucherCoreAsync(conn, tx, ctx, id, null);
+
+        await using var upd = conn.CreateCommand();
+        upd.Transaction = tx;
+        upd.CommandText = "UPDATE inventory.IssueVouchers SET ReceivedByName=@Name, ReceiverRelationship=@Rel, PrescriptionRef=@Ref WHERE IssueVoucherID=@ID;";
+        upd.Parameters.AddWithValue("@Name", input.ReceivedByName!.Trim());
+        upd.Parameters.AddWithValue("@Rel", (object?)Clean(input.ReceiverRelationship) ?? DBNull.Value);
+        upd.Parameters.AddWithValue("@Ref", (object?)Clean(input.PrescriptionRef) ?? DBNull.Value);
+        upd.Parameters.AddWithValue("@ID", id);
+        await upd.ExecuteNonQueryAsync();
+
+        await AuditWriter.WriteAsync(conn, ctx, auditAction, "inventory.IssueVouchers", id.ToString(), null, $"{no} patient={input.PatientId} receiver={input.ReceivedByName!.Trim()}", tx);
+        return (id, no);
     }
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

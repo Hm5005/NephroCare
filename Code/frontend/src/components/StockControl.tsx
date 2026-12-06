@@ -368,3 +368,90 @@ export function ReturnFromIssueDialog({ auth, issueId, issueNo, onClose, onDone 
     </div>
   )
 }
+
+/** Batches that expire soon (or already expired) with stock, per location, earliest first. */
+export function ExpiringPanel({ auth, scope, locations = [] }: { auth: AuthState; scope: Scope; locations?: Array<{ id: number; name: string }> }) {
+  const [filter, setFilter] = useState({ days: 90, includeExpired: true, locationId: '' as number | '', search: '' })
+  const [rows, setRows] = useState<ApiRow[]>([])
+  const [summary, setSummary] = useState<ApiRow>({})
+  const [error, setError] = useState('')
+
+  const load = useCallback(async () => {
+    const q = new URLSearchParams({ scope, days: String(filter.days), includeExpired: String(filter.includeExpired) })
+    if (filter.locationId) q.set('locationId', String(filter.locationId))
+    if (filter.search.trim()) q.set('search', filter.search.trim())
+    const data = await api<{ items: ApiRow[]; summary: ApiRow }>(`/api/inventory/expiring?${q}`, {}, auth.token)
+    setRows(data.items)
+    setSummary(data.summary)
+    setError('')
+  }, [auth.token, scope, filter])
+
+  useEffect(() => {
+    const timer = setTimeout(() => load().catch((err) => setError(err.message)), 0)
+    return () => clearTimeout(timer)
+    // Reload when the window, the store or the expired switch changes; the search waits for the button.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter.days, filter.includeExpired, filter.locationId])
+
+  const left = (r: ApiRow) => num(r.daysLeft)
+  const state = (r: ApiRow) => left(r) < 0 ? `منتهي منذ ${-left(r)} يوم` : left(r) === 0 ? 'ينتهي اليوم' : `باقي ${left(r)} يوم`
+  const columns: ExportColumn[] = [
+    { key: 'itemCode', label: 'الكود' },
+    { key: 'itemNameAr', label: 'الصنف' },
+    { key: 'locationNameAr', label: 'المخزن' },
+    { key: 'batchNo', label: 'التشغيلة' },
+    { key: 'expiryDate', label: 'تاريخ الانتهاء', format: (r) => day(r.expiryDate) },
+    { key: 'daysLeft', label: 'المدة', format: state },
+    { key: 'qty', label: 'الكمية', format: (r) => `${num(r.qty)} ${String(r.unitNameAr ?? '')}` },
+    { key: 'stockValue', label: 'القيمة', format: (r) => num(r.stockValue).toFixed(2) },
+    { key: 'action', label: 'الإجراء المقترح', format: (r) => left(r) < 0 ? kindAction.EXPIRED : kindAction.EXPIRING },
+  ]
+  const rowClass = (r: ApiRow) => left(r) < 0 ? 'bg-rose-50' : left(r) <= 30 ? 'bg-amber-50' : ''
+
+  return (
+    <Panel>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <h3 className="text-lg font-black">الأصناف التي قاربت على الانتهاء</h3>
+        <div className="mr-auto flex gap-2">
+          <button className="btn-secondary" onClick={() => { try { printTable('الأصناف التي قاربت على الانتهاء', columns, rows, `خلال ${filter.days} يوما`) } catch (err) { setError((err as Error).message) } }}>طباعة</button>
+          <button className="btn-secondary" onClick={() => downloadExcel('اصناف-قاربت-الانتهاء', columns, rows)}>Excel</button>
+        </div>
+      </div>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <select className="input w-44" value={filter.days} onChange={(e) => setFilter({ ...filter, days: Number(e.target.value) })}>
+          {[30, 60, 90, 180, 365].map((d) => <option key={d} value={d}>خلال {d} يوما</option>)}
+        </select>
+        {locations.length > 1 && (
+          <select className="input w-52" value={filter.locationId} onChange={(e) => setFilter({ ...filter, locationId: Number(e.target.value) || '' })}>
+            <option value="">كل المخازن</option>
+            {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        )}
+        <label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold"><input type="checkbox" checked={filter.includeExpired} onChange={(e) => setFilter({ ...filter, includeExpired: e.target.checked })} />إظهار المنتهي فعلا</label>
+        <input className="input w-64" value={filter.search} onChange={(e) => setFilter({ ...filter, search: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') load().catch((err) => setError(err.message)) }} placeholder="الصنف أو الكود أو التشغيلة" />
+        <button className="btn-secondary" onClick={() => load().catch((err) => setError(err.message))}>بحث</button>
+      </div>
+      <div className="mb-4 flex flex-wrap gap-2 text-sm font-bold">
+        <span className="rounded-full bg-rose-100 px-3 py-1.5 text-rose-800">منتهي: {num(summary.expired)} — قيمته {num(summary.expiredValue).toFixed(2)}</span>
+        <span className="rounded-full bg-amber-100 px-3 py-1.5 text-amber-800">خلال 30 يوما: {num(summary.within30)}</span>
+        <span className="rounded-full bg-slate-100 px-3 py-1.5 text-slate-700">بعد ذلك: {num(summary.later)}</span>
+        <span className="rounded-full bg-slate-100 px-3 py-1.5 text-slate-700">قيمة ما سينتهي: {num(summary.expiringValue).toFixed(2)}</span>
+      </div>
+      <Notice error={error} />
+      <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white">
+        <table className="medical-table min-w-[960px]">
+          <thead><tr>{columns.map((c) => <th key={c.key}>{c.label}</th>)}</tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={`${String(r.inventoryBatchID)}-${String(r.inventoryLocationID)}`} className={rowClass(r)}>
+                {columns.map((c) => <td key={c.key}>{c.format ? c.format(r) : String(r[c.key] ?? '')}</td>)}
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={columns.length} className="p-5 text-center text-slate-500">لا توجد أصناف تنتهي خلال هذه المدة</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-xs font-bold text-slate-500">الأحمر منتهي فعلا، والأصفر ينتهي خلال 30 يوما. الصرف يتم تلقائيا من الأقرب انتهاء.</p>
+    </Panel>
+  )
+}

@@ -1,7 +1,7 @@
 import { CheckCircle2, Edit3, Plus, Printer, Trash2, Zap } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Notice, PageHeader, Panel, SectionRows, TabBar } from '../components/shared'
-import { CountsPanel, ReturnFromIssueDialog, StockAlertsPanel } from '../components/StockControl'
+import { CountsPanel, ExpiringPanel, ReturnFromIssueDialog, StockAlertsPanel } from '../components/StockControl'
 import { api } from '../lib/api'
 import { escapeHtml } from '../lib/shared'
 import type { ApiRow, AuthState, DashboardDrilldown, OperationsLookups, StoreItemFilters, StoreItemForm } from '../types'
@@ -304,7 +304,7 @@ const emptyStoreItemForm: StoreItemForm = {
 }
 
 export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: { auth: AuthState; initialScreen?: DashboardDrilldown['storesScreen']; formOnly?: 'item' | 'supplier'; editId?: number | null }) {
-  const [screen, setScreen] = useState<'dashboard' | 'itemForm' | 'items' | 'suppliers' | 'receipts' | 'issues' | 'returns' | 'transfers' | 'adjustments' | 'counts' | 'disposals' | 'movements' | 'alerts' | 'reports' | 'audit'>(formOnly === 'item' ? 'itemForm' : formOnly === 'supplier' ? 'suppliers' : initialScreen ?? 'dashboard')
+  const [screen, setScreen] = useState<'dashboard' | 'itemForm' | 'items' | 'suppliers' | 'receipts' | 'issues' | 'returns' | 'transfers' | 'adjustments' | 'counts' | 'disposals' | 'movements' | 'expiring' | 'alerts' | 'reports' | 'audit'>(formOnly === 'item' ? 'itemForm' : formOnly === 'supplier' ? 'suppliers' : initialScreen ?? 'dashboard')
   const [lookups, setLookups] = useState<OperationsLookups | null>(null)
   const [dashboard, setDashboard] = useState<Record<string, ApiRow[]> | null>(null)
   const [reports, setReports] = useState<Record<string, ApiRow[]> | null>(null)
@@ -442,6 +442,7 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
     ['adjustments', 'سندات التسوية'],
     ['disposals', 'الإهلاك'],
     ['movements', 'حركة المخزون'],
+    ['expiring', 'قاربت على الانتهاء'],
     ['alerts', 'التنبيهات'],
     ['reports', 'التقارير'],
   ] as const
@@ -449,7 +450,7 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
   const screenLabels = Object.fromEntries(screens) as Record<StoreScreen, string>
   const canInventory = auth.permissions.includes('INVENTORY.VIEW')
   const storeGroups: Array<{ id: string; label: string; screens: StoreScreen[]; show: boolean }> = [
-    { id: 'overview', label: 'نظرة عامة', screens: ['dashboard', 'alerts', 'movements', 'reports'], show: canInventory },
+    { id: 'overview', label: 'نظرة عامة', screens: ['dashboard', 'alerts', 'movements', 'expiring', 'reports'], show: canInventory },
     { id: 'items', label: 'الأصناف', screens: ['items', 'suppliers'], show: canInventory },
     { id: 'in', label: 'وارد', screens: ['receipts', 'returns'], show: canInventory },
     { id: 'out', label: 'صادر', screens: ['issues', 'transfers', 'disposals'], show: canInventory },
@@ -1818,6 +1819,7 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
       {screen === 'adjustments' && renderInventoryVoucherScreen('adjustments', 'الجرد والتسويات', 'تسجيل رصيد النظام والرصيد الفعلي، ثم اعتماد الفرق كحركة مخزنية مراقبة.', advancedInventory?.adjustments ?? [], 'stockAdjustmentVoucherID', 'adjustmentStatus')}
       {screen === 'disposals' && renderInventoryVoucherScreen('disposals', 'إهلاك الأصناف', 'إهلاك الأصناف المنتهية أو التالفة أو الملوثة مع خصم الرصيد بعد الاعتماد.', advancedInventory?.disposals ?? [], 'disposalVoucherID', 'disposalStatus')}
       {screen === 'movements' && <Panel><SectionRows title="حركة المخزون التفصيلية" rows={dashboard?.recentMovements ?? []} /></Panel>}
+      {screen === 'expiring' && <ExpiringPanel auth={auth} scope="stores" locations={lookups?.storeLocations ?? []} />}
       {screen === 'alerts' && <StockAlertsPanel auth={auth} scope="stores" />}
       {screen === 'counts' && <CountsPanel auth={auth} locations={lookups?.storeLocations ?? []} />}
       {screen === 'reports' && <Panel><SectionRows title="استهلاك المرضى" rows={reports?.patientConsumption ?? []} /><SectionRows title="تكلفة الجلسات" rows={reports?.sessionCosts ?? []} /><SectionRows title="استهلاك الأطباء" rows={reports?.doctorConsumption ?? []} /><SectionRows title="استهلاك الأجهزة" rows={reports?.machineConsumption ?? []} /><SectionRows title="أعلى الأصناف استهلاكًا" rows={reports?.topConsumedItems ?? []} /><SectionRows title="رصيد وتقييم المخزون" rows={reports?.stock ?? []} /></Panel>}

@@ -26,6 +26,8 @@ const SessionsPage = lazy(() => import('./pages/SessionsPages').then((m) => ({ d
 const SessionFormPage = lazy(() => import('./pages/SessionsPages').then((m) => ({ default: m.SessionFormPage })))
 const StaffUsersPage = lazy(() => import('./pages/StaffUsersPage').then((m) => ({ default: m.StaffUsersPage })))
 const StoresManagementPage = lazy(() => import('./pages/StoresPage').then((m) => ({ default: m.StoresManagementPage })))
+const PatientRegistryPage = lazy(() => import('./pages/PatientRegistryPage').then((m) => ({ default: m.PatientRegistryPage })))
+const LabCatalogPage = lazy(() => import('./pages/LabCatalogPage').then((m) => ({ default: m.LabCatalogPage })))
 const PharmacyPage = lazy(() => import('./pages/PharmacyPage').then((m) => ({ default: m.PharmacyPage })))
 const AdditionsPage = lazy(() => import('./pages/AdditionsPage').then((m) => ({ default: m.AdditionsPage })))
 const MedicationBagsPage = lazy(() => import('./pages/MedicationBagsPage').then((m) => ({ default: m.MedicationBagsPage })))
@@ -159,6 +161,8 @@ function App() {
           {currentPage === 'sessions' && <SessionsPage auth={auth} initialDate={drilldown.sessionsDate} onAdd={() => openSession(null)} onEdit={openSession} />}
           {currentPage === 'sessionForm' && <SessionFormPage key={route.id ?? 'new'} auth={auth} sessionId={route.id} onBack={() => setPage('sessions')} onLabRequest={(id) => openLab(null, id)} />}
           {currentPage === 'lab' && <LabOrdersPage auth={auth} criticalOnly={drilldown.labCriticalOnly} onAdd={() => openLab(null)} onEdit={(id) => openLab(id)} />}
+          {currentPage === 'patientRegistry' && <PatientRegistryPage auth={auth} onOpenFile={openFile} />}
+          {currentPage === 'labCatalog' && <LabCatalogPage auth={auth} />}
           {currentPage === 'labForm' && <LabOrderFormPage key={`${route.id ?? 'new'}-${route.sessionId ?? ''}`} auth={auth} labOrderId={route.id} initialSessionId={route.sessionId} onBack={() => setPage('lab')} />}
           {currentPage === 'staff' && <StaffUsersPage auth={auth} mode="staff" />}
           {currentPage === 'users' && <StaffUsersPage auth={auth} mode="users" />}
