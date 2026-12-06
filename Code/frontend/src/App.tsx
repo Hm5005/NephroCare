@@ -15,6 +15,7 @@ const DoctorClinicalWorkspacePage = lazy(() => import('./pages/DoctorPage').then
 const EnterpriseOperationsPage = lazy(() => import('./pages/EnterprisePage').then((m) => ({ default: m.EnterpriseOperationsPage })))
 const LabOrdersPage = lazy(() => import('./pages/LabPages').then((m) => ({ default: m.LabOrdersPage })))
 const LabOrderFormPage = lazy(() => import('./pages/LabPages').then((m) => ({ default: m.LabOrderFormPage })))
+const SchedulePage = lazy(() => import('./pages/SchedulePage').then((m) => ({ default: m.SchedulePage })))
 const MachinesPage = lazy(() => import('./pages/MachinesPage').then((m) => ({ default: m.MachinesPage })))
 const NursingDailyWorkspacePage = lazy(() => import('./pages/NursingPage').then((m) => ({ default: m.NursingDailyWorkspacePage })))
 const OperationsPage = lazy(() => import('./pages/OperationsPage').then((m) => ({ default: m.OperationsPage })))
@@ -163,6 +164,7 @@ function App() {
           {currentPage === 'lab' && <LabOrdersPage auth={auth} criticalOnly={drilldown.labCriticalOnly} onAdd={() => openLab(null)} onEdit={(id) => openLab(id)} />}
           {currentPage === 'patientRegistry' && <PatientRegistryPage auth={auth} onOpenFile={openFile} />}
           {currentPage === 'labCatalog' && <LabCatalogPage auth={auth} />}
+          {currentPage === 'schedule' && <SchedulePage auth={auth} />}
           {currentPage === 'labForm' && <LabOrderFormPage key={`${route.id ?? 'new'}-${route.sessionId ?? ''}`} auth={auth} labOrderId={route.id} initialSessionId={route.sessionId} onBack={() => setPage('lab')} />}
           {currentPage === 'staff' && <StaffUsersPage auth={auth} mode="staff" />}
           {currentPage === 'users' && <StaffUsersPage auth={auth} mode="users" />}

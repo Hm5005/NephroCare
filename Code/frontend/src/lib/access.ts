@@ -13,6 +13,7 @@ const PAGE_ACCESS: Record<Page, string[]> = {
   nursing: ['SESSION.MONITOR', 'SESSION.NURSING'],
   sessions: ['SESSION.VIEW'],
   sessionForm: ['SESSION.VIEW'],
+  schedule: ['SESSION.VIEW', 'SESSION.TODAY', 'SCHEDULING.MANAGE', 'REPORT.EXECUTIVE'],
   lab: ['LAB.VIEW'],
   labCatalog: ['LAB.VIEW', 'LAB.MANAGE'],
   labForm: ['LAB.VIEW'],

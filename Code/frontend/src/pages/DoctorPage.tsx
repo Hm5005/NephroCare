@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PatientSchedule } from '../components/PatientSchedule'
 import type { FormEvent } from 'react'
 import { MiniMetric, OverdueOpenSessionsPanel, Panel } from '../components/shared'
 import { api } from '../lib/api'
@@ -180,6 +181,7 @@ export function DoctorClinicalWorkspacePage({
   const [patientScope, setPatientScope] = useState<'today' | 'all'>('today')
   const [patientSearch, setPatientSearch] = useState('')
   const [patientTab, setPatientTab] = useState<'session' | 'labs' | 'trends' | 'plan' | 'rx' | 'monthly' | 'timeline'>('session')
+  const [workspaceView, setWorkspaceView] = useState<'patients' | 'schedule'>('patients')
 
   useEffect(() => {
     api<DoctorWorkspace>('/api/doctor/workspace', {}, auth.token).then(setData).catch((err) => setError(err.message))
@@ -291,6 +293,13 @@ export function DoctorClinicalWorkspacePage({
         {(summary?.absentPatients ?? 0) > 0 && <span className="rounded-full bg-amber-100 px-3 py-1.5 text-amber-800">غياب آخر 30 يومًا: <b>{summary?.absentPatients}</b></span>}
       </div>
 
+      <div className="flex gap-1 self-start rounded-2xl bg-white p-1 text-sm font-black shadow-sm">
+        <button type="button" onClick={() => setWorkspaceView('patients')} className={`rounded-xl px-4 py-2 ${workspaceView === 'patients' ? 'bg-sky-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>مرضاي ومتابعتهم</button>
+        <button type="button" onClick={() => setWorkspaceView('schedule')} className={`rounded-xl px-4 py-2 ${workspaceView === 'schedule' ? 'bg-sky-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>جدولي الأسبوعي والشهري</button>
+      </div>
+
+      {workspaceView === 'schedule' && <PatientSchedule auth={auth} mine={auth.user.roles.includes('DOCTOR')} />}
+      {workspaceView === 'patients' && (
       <div className="grid gap-4 xl:grid-cols-[280px_1fr]">
         {/* 3. Compact patient list with search and a today/all switch */}
         <aside className="h-fit rounded-[1.35rem] bg-white p-3 shadow-sm">
@@ -358,6 +367,7 @@ export function DoctorClinicalWorkspacePage({
           )}
         </main>
       </div>
+      )}
     </div>
   )
 }

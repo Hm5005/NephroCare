@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { Activity, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, FolderArchive, Gauge, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, MonitorCog, PackageSearch, PanelRightClose, PanelRightOpen, Pill, PlusSquare, Search, ShoppingBag, Shield, Stethoscope, UserRound, UsersRound, X } from 'lucide-react'
+import { Activity, ArrowRight, CalendarClock, CalendarRange, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, FolderArchive, Gauge, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, MonitorCog, PackageSearch, PanelRightClose, PanelRightOpen, Pill, PlusSquare, Search, ShoppingBag, Shield, Stethoscope, UserRound, UsersRound, X } from 'lucide-react'
 import type { FormEvent, ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import { AlertsBell } from '../components/AlertsBell'
@@ -164,6 +164,7 @@ export function AppShell({
       title: 'العلاج اليومي',
       items: [
         { id: 'sessions', label: 'مرضى اليوم والجلسات', icon: CalendarClock, hint: 'حضور، غياب، فتح، إنهاء' },
+        { id: 'schedule', label: 'جدول المرضى والأطباء', icon: CalendarRange, hint: 'أسبوعي وشهري، ومرضى كل طبيب في كل يوم' },
         { id: 'doctor', label: 'مساحة الطبيب', icon: Stethoscope, hint: 'قرارات وخطة علاج واعتمادات' },
         { id: 'nursing', label: 'شاشة التمريض', icon: Activity, hint: 'قراءات ساعية ومتابعة مباشرة' },
       ],
@@ -230,6 +231,7 @@ export function AppShell({
     patientTimeline: 'الملف الزمني للمريض',
     patientFile: 'الملف الطبي للمريض',
     sessions: 'مرضى اليوم وجلسات الغسيل',
+    schedule: 'جدول المرضى والأطباء',
     sessionForm: 'ملف الجلسة',
     lab: 'المختبر والتحاليل',
     labCatalog: 'التحاليل الأساسية ومعدلاتها',
@@ -253,6 +255,7 @@ export function AppShell({
     patientTimeline: 'الملف الزمني للمريض',
     patientFile: 'الملف الطبي',
     sessions: 'جلسات الغسيل',
+    schedule: 'جدول المرضى',
     sessionForm: 'ملف الجلسة',
     lab: 'المختبر',
     labCatalog: 'التحاليل الأساسية',
@@ -263,6 +266,7 @@ export function AppShell({
     users: 'المستخدمون والصلاحيات',
   }
   const pageDescription: Partial<Record<Page, string>> = {
+    schedule: 'جدول غسيل المرضى على مدار الأسبوع أو الشهر حسب أيام المجموعات العلاجية، مع الحضور والغياب في الأيام الماضية، وعدد مرضى كل طبيب في كل يوم.',
     dashboard: 'تعرض هذه الشاشة المؤشرات التنفيذية اليومية والشهرية، والتنبيهات الحرجة، ونقاط المتابعة التي تساعد الإدارة على اتخاذ القرار بسرعة ومراقبة الأداء التشغيلي للمركز.',
     enterprise: 'مركز موحد لمتابعة التشغيل العام والحوكمة، يشمل المرضى والجلسات والجدولة والمخزون والصيدلية والمختبر والعدوى والتقارير والاعتمادات.',
     doctor: 'مساحة عمل الطبيب لمتابعة مرضاه، مراجعة الجلسات والتحاليل والتنبيهات، إصدار الأوامر الطبية، طلب التحاليل والأشعة، واعتماد الجلسات المفتوحة.',

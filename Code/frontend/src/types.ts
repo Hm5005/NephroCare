@@ -157,7 +157,7 @@ export type PatientForm = {
   patientStatusId: number
 }
 
-export type Page = 'dashboard' | 'enterprise' | 'doctor' | 'nursing' | 'patients' | 'patientForm' | 'patientTimeline' | 'patientFile' | 'sessions' | 'sessionForm' | 'lab' | 'labForm' | 'labCatalog' | 'patientRegistry' | 'staff' | 'users' | 'operations' | 'machines' | 'stores' | 'pharmacy' | 'medbags' | 'additions'
+export type Page = 'dashboard' | 'enterprise' | 'doctor' | 'nursing' | 'patients' | 'patientForm' | 'patientTimeline' | 'patientFile' | 'sessions' | 'sessionForm' | 'schedule' | 'lab' | 'labForm' | 'labCatalog' | 'patientRegistry' | 'staff' | 'users' | 'operations' | 'machines' | 'stores' | 'pharmacy' | 'medbags' | 'additions'
 
 export type LookupItem = {
   id: number

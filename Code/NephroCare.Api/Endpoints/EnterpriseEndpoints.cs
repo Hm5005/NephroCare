@@ -2337,6 +2337,9 @@ ORDER BY a.CreatedAt DESC;", ("@From", fromDate), ("@To", toDate), ("@User", Cle
         new("E_PRESCRIPTIONS", "كشف الوصفات الإلكترونية", new[] { "PHARMACY.VIEW", "PHARMACY.DISPENSE", "REPORT.EXECUTIVE" }),
         new("MACHINE_SESSIONS", "عدد جلسات الغسيل لكل جهاز", new[] { "MACHINE.VIEW", "DEVICE.VIEW", "REPORT.EXECUTIVE" }),
         new("MACHINE_MAINTENANCE", "سجل صيانة أجهزة الغسيل", new[] { "MACHINE.VIEW", "DEVICE.VIEW", "MACHINE.MAINTENANCE", "REPORT.EXECUTIVE" }),
+        // The dialysis schedule over a period (computed from the treatment groups' days, with attendance for past days).
+        new("PATIENT_SCHEDULE", "جدول المرضى حسب الأيام", ClinicalReportPermissions, UsesDoctor: true),
+        new("DOCTOR_SCHEDULE", "جدول الأطباء: مرضى كل طبيب في كل يوم", ClinicalReportPermissions, UsesDoctor: true),
     };
 
     // Older names (and the codes stored in reporting.ReportCatalog) mapped to the codes above.
@@ -2404,6 +2407,39 @@ pairs AS (
                              THEN DATEDIFF(minute, ds.ActualStartTime, ds.ActualEndTime) / 60.0 ELSE 4.0 END AS Hours) calc
     WHERE pre.TestCode = N'BLOOD_UREA'
 )";
+
+    private static List<Dictionary<string, object?>> PatientScheduleRows(List<Dictionary<string, object?>> rows) =>
+        rows.Select(r => new Dictionary<string, object?>
+        {
+            ["التاريخ"] = r.GetValueOrDefault("scheduleDate"),
+            ["اليوم"] = r.GetValueOrDefault("dayName"),
+            ["الوردية"] = r.GetValueOrDefault("shiftNameAr"),
+            ["الوقت"] = r.GetValueOrDefault("startTime"),
+            ["المجموعة"] = r.GetValueOrDefault("groupNameAr"),
+            ["رقم الملف"] = r.GetValueOrDefault("medicalRecordNo"),
+            ["المريض"] = r.GetValueOrDefault("patientName"),
+            ["الطبيب"] = r.GetValueOrDefault("doctorName"),
+            ["الحالة"] = r.GetValueOrDefault("statusName"),
+            ["ملاحظة"] = Equals(r.GetValueOrDefault("isExtra"), true) ? "جلسة خارج أيام المجموعة" : r.GetValueOrDefault("absenceReason"),
+        }).ToList();
+
+    private static List<Dictionary<string, object?>> DoctorScheduleRows(List<Dictionary<string, object?>> rows) =>
+        rows.GroupBy(r => (Doctor: Convert.ToString(r.GetValueOrDefault("doctorName")) ?? "", Date: Convert.ToString(r.GetValueOrDefault("scheduleDate")) ?? ""))
+            .OrderBy(g => g.Key.Doctor).ThenBy(g => g.Key.Date)
+            .Select(g =>
+            {
+                var codes = g.Select(r => Convert.ToString(r.GetValueOrDefault("statusCode")) ?? "").ToList();
+                return new Dictionary<string, object?>
+                {
+                    ["الطبيب"] = g.Key.Doctor,
+                    ["التاريخ"] = g.Key.Date,
+                    ["اليوم"] = g.First().GetValueOrDefault("dayName"),
+                    ["عدد المرضى"] = g.Count(),
+                    ["حضروا"] = codes.Count(c => c is "PRESENT" or "COMPLETED"),
+                    ["غابوا"] = codes.Count(c => c.StartsWith("ABSENT", StringComparison.Ordinal)),
+                    ["المرضى"] = string.Join("، ", g.Select(r => r.GetValueOrDefault("patientName"))),
+                };
+            }).ToList();
 
     private static async Task<List<Dictionary<string, object?>>> LoadReportRowsAsync(SqlConnection conn, string reportCode, DateOnly? from, DateOnly? to, int? doctorId = null, int? patientId = null)
     {
@@ -2716,6 +2752,8 @@ INNER JOIN dialysis.DialysisMachines m ON m.MachineID = r.MachineID
 WHERE r.MaintenanceDate BETWEEN @From AND @To
 ORDER BY r.MaintenanceDate DESC", ("@From", fromDate), ("@To", toDate)),
             "EXECUTIVE" => await RowsAsync(conn, "SELECT TOP 100 * FROM reporting.vw_ExecutiveMonthlyKpis ORDER BY KpiYear DESC, KpiMonth DESC"),
+            "PATIENT_SCHEDULE" => PatientScheduleRows(await ScheduleEndpoints.LoadAsync(conn, DateOnly.FromDateTime(fromDate), DateOnly.FromDateTime(toDate), doctorId)),
+            "DOCTOR_SCHEDULE" => DoctorScheduleRows(await ScheduleEndpoints.LoadAsync(conn, DateOnly.FromDateTime(fromDate), DateOnly.FromDateTime(toDate), doctorId)),
             _ => throw new ArgumentOutOfRangeException(nameof(reportCode), reportCode, "Unknown report")
         };
     }

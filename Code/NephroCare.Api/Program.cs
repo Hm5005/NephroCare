@@ -138,6 +138,7 @@ app.MapPrescriptionEndpoints();
 app.MapLabCatalogEndpoints();
 app.MapPatientRegistryEndpoints();
 app.MapMaintenanceEndpoints();
+app.MapScheduleEndpoints();
 app.MapLocationEndpoints();
 app.MapMedicalFileEndpoints();
 app.MapStockControlEndpoints();
