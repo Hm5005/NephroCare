@@ -656,20 +656,8 @@ ORDER BY r.ResultDate DESC, r.LabResultID DESC;");
         return result;
     }
 
-    private static async Task<bool> DoctorCanAccessPatientAsync(SqlConnection conn, int staffId, int patientId)
-    {
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-SELECT COUNT(1)
-FROM core.PatientDoctorAssignments
-WHERE PatientID = @PatientID
-  AND DoctorStaffID = @StaffID
-  AND IsPrimary = 1
-  AND EndDate IS NULL;";
-        cmd.Parameters.AddWithValue("@PatientID", patientId);
-        cmd.Parameters.AddWithValue("@StaffID", staffId);
-        return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
-    }
+    private static Task<bool> DoctorCanAccessPatientAsync(SqlConnection conn, int staffId, int patientId)
+        => PatientEndpoints.IsDoctorsPatientAsync(conn, staffId, patientId);
 
     private static async Task<DoctorClinicalPatientHeader?> LoadClinicalPatientHeaderAsync(SqlConnection conn, int patientId)
     {

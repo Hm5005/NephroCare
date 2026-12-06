@@ -1886,7 +1886,7 @@ VALUES (@No, @PatientID, @Year, @Month, @DoctorID, CONVERT(date, GETDATE()), N'D
             {
                 await ExecAsync(conn, (SqlTransaction)tx, @"
 INSERT INTO pharmacy.MonthlyMedicationPrescriptionItems
-(MonthlyMedicationPrescriptionID, InventoryItemID, MedicationID, DoseText, FrequencyText, Quantity, UnitID, Notes)
+(MonthlyMedicationPrescriptionID, InventoryItemID, MedicationID, DoseText, FrequencyText, Quantity, UnitID, Instructions)
 VALUES (@ID, @ItemID, @MedicationID, @Dose, @Frequency, @Qty, @UnitID, @Notes);",
                     ("@ID", id), ("@ItemID", line.InventoryItemId), ("@MedicationID", line.MedicationId), ("@Dose", line.DoseText), ("@Frequency", line.FrequencyText), ("@Qty", line.Quantity), ("@UnitID", line.UnitId), ("@Notes", line.Notes));
             }
@@ -1929,11 +1929,10 @@ VALUES (@BagNo, @PatientID, @Year, @Month, 1, @DoctorID, @DoctorID, SYSDATETIME(
                 ("@BagNo", bagNo), ("@PatientID", patientId), ("@Year", year), ("@Month", month), ("@DoctorID", rx["prescribedByDoctorID"]), ("@PickupDate", pickupDate), ("@Notes", input.Notes), ("@UserID", UserId(ctx)));
             await ExecAsync(conn, (SqlTransaction)tx, @"
 INSERT INTO pharmacy.MonthlyMedicationBagItems
-(MedicationBagID, InventoryItemID, MedicationID, DoseText, FrequencyText, Quantity, UnitID, UnitCost, LineTotal, Notes)
+(MedicationBagID, InventoryItemID, MedicationID, DoseText, FrequencyText, Quantity, UnitID, UnitCost, Notes)
 SELECT @BagID, InventoryItemID, MedicationID, DoseText, FrequencyText, Quantity, UnitID,
        ISNULL((SELECT TOP 1 LastPurchasePrice FROM inventory.InventoryItems i WHERE i.InventoryItemID = pi.InventoryItemID), 0),
-       Quantity * ISNULL((SELECT TOP 1 LastPurchasePrice FROM inventory.InventoryItems i WHERE i.InventoryItemID = pi.InventoryItemID), 0),
-       Notes
+       pi.Instructions
 FROM pharmacy.MonthlyMedicationPrescriptionItems pi
 WHERE pi.MonthlyMedicationPrescriptionID=@PrescriptionID;",
                 ("@BagID", bagId), ("@PrescriptionID", id));
@@ -2001,9 +2000,8 @@ SET OrderStatus=@Status,
     ReceivedByLabAt=CASE WHEN @Action=N'RECEIVE' THEN SYSDATETIME() ELSE ReceivedByLabAt END,
     ClinicalNotes=CONCAT(ISNULL(ClinicalNotes,N''), CASE WHEN @Notes IS NULL THEN N'' ELSE CHAR(10)+@Notes END)
 WHERE LabOrderID=@ID;", ("@Status", status), ("@Action", input.Action?.ToUpperInvariant()), ("@Notes", input.Notes), ("@ID", orderId));
-        await ExecAsync(conn, null, @"
-INSERT INTO lab.LabResultAuditLog (LabOrderID, ActionType, NewValue, ReasonText, ActionByUserID)
-VALUES (@OrderID, @Action, @Status, @Notes, @UserID);", ("@OrderID", orderId), ("@Action", input.Action), ("@Status", status), ("@Notes", input.Notes), ("@UserID", UserId(ctx)));
+        // The sample cycle belongs to the order, not to one result, so it goes to the general audit log.
+        await AuditWriter.WriteAsync(conn, ctx, "LAB_SAMPLE_" + (input.Action?.ToUpperInvariant() ?? "PENDING"), "lab.LabOrders", orderId.ToString(), null, status + (input.Notes is null ? "" : ": " + input.Notes));
         return Results.Ok(new { success = true, message = "تم تحديث دورة العينة في المختبر" });
     }
 
@@ -2869,9 +2867,7 @@ SET SessionStatusID=(SELECT TOP 1 SessionStatusID FROM ref.DialysisSessionStatus
     MachineID=COALESCE(@MachineID, MachineID),
     BedID=COALESCE(@BedID, BedID),
     ResponsibleDoctorID=COALESCE(ResponsibleDoctorID, @DoctorID),
-    TreatmentGroupID=COALESCE(TreatmentGroupID, @GroupID),
-    UpdatedAt=SYSDATETIME(),
-    UpdatedByUserID=@UserID
+    TreatmentGroupID=COALESCE(TreatmentGroupID, @GroupID)
 WHERE DialysisSessionID=@SessionID
   AND SessionStatusID=(SELECT TOP 1 SessionStatusID FROM ref.DialysisSessionStatuses WHERE StatusCode=N'PLANNED');",
                         ("@SessionID", sessionId), ("@MachineID", input.MachineId), ("@BedID", input.BedId),

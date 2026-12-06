@@ -93,7 +93,9 @@ LEFT JOIN ref.InfectionTypes it ON it.InfectionTypeID = p.CurrentInfectionTypeID
 LEFT JOIN dialysis.TreatmentGroups tg ON tg.TreatmentGroupID = p.CurrentTreatmentGroupID
 LEFT JOIN core.Staff doc ON doc.StaffID = COALESCE(tg.SupervisingDoctorID, p.SupervisingDoctorID)
 WHERE p.PatientStatusID <> 2
-  AND (@LimitToAssigned = 0 OR tg.SupervisingDoctorID = @StaffID)
+  AND (@LimitToAssigned = 0 OR tg.SupervisingDoctorID = @StaffID OR p.SupervisingDoctorID = @StaffID
+       OR EXISTS (SELECT 1 FROM core.PatientDoctorAssignments a WHERE a.PatientID = p.PatientID AND a.DoctorStaffID = @StaffID AND a.IsPrimary = 1 AND a.EndDate IS NULL)
+       OR EXISTS (SELECT 1 FROM dialysis.DialysisSessions ds WHERE ds.PatientID = p.PatientID AND ds.ResponsibleDoctorID = @StaffID))
   AND (@Search IS NULL
        OR p.FullNameAr LIKE @Like
        OR p.MedicalRecordNo LIKE @Like
@@ -869,21 +871,33 @@ ORDER BY EventAt DESC;";
         return result;
     }
 
-    /// <summary>A doctor without PATIENT.VIEW.ALL sees only the patients of the groups they supervise (used by every patient-level screen).</summary>
+    /// <summary>A doctor without PATIENT.VIEW.ALL sees only their own patients (used by every patient-level screen).</summary>
     internal static async Task<bool> CanAccessPatientAsync(SqlConnection conn, HttpContext ctx, int patientId)
     {
         if (!LimitToAssignedPatients(ctx)) return true;
+        return await IsDoctorsPatientAsync(conn, GetStaffId(ctx), patientId);
+    }
 
+    /// <summary>
+    /// The one rule for "this is the doctor's patient": the doctor supervises the patient's group, is the patient's supervising
+    /// or primary assigned doctor, or is responsible for one of the patient's sessions. The doctor screen, the patient file and
+    /// the clinical EMR all use it, so a patient listed for a doctor can always be opened by that doctor.
+    /// </summary>
+    internal static async Task<bool> IsDoctorsPatientAsync(SqlConnection conn, int staffId, int patientId)
+    {
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = @"
-SELECT COUNT(1)
-FROM core.Patients p
-INNER JOIN dialysis.TreatmentGroups tg ON tg.TreatmentGroupID = p.CurrentTreatmentGroupID
-WHERE p.PatientID = @PatientID
-  AND tg.SupervisingDoctorID = @StaffID;";
+SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM core.Patients p
+    LEFT JOIN dialysis.TreatmentGroups tg ON tg.TreatmentGroupID = p.CurrentTreatmentGroupID
+    WHERE p.PatientID = @PatientID AND (tg.SupervisingDoctorID = @StaffID OR p.SupervisingDoctorID = @StaffID))
+  OR EXISTS (SELECT 1 FROM core.PatientDoctorAssignments a
+             WHERE a.PatientID = @PatientID AND a.DoctorStaffID = @StaffID AND a.IsPrimary = 1 AND a.EndDate IS NULL)
+  OR EXISTS (SELECT 1 FROM dialysis.DialysisSessions ds WHERE ds.PatientID = @PatientID AND ds.ResponsibleDoctorID = @StaffID)
+THEN 1 ELSE 0 END;";
         cmd.Parameters.AddWithValue("@PatientID", patientId);
-        cmd.Parameters.AddWithValue("@StaffID", GetStaffId(ctx));
-        return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
+        cmd.Parameters.AddWithValue("@StaffID", staffId);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync()) == 1;
     }
 
     private static bool LimitToAssignedPatients(HttpContext ctx)
