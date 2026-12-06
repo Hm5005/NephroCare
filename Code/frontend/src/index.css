@@ -51,6 +51,14 @@ textarea {
   background: transparent;
 }
 
+/* Grid items may shrink below their content width, so a wide table scrolls inside its own
+   overflow-x-auto box instead of widening the whole page (seen on smaller laptop screens). */
+@layer base {
+  main .grid > * {
+    min-width: 0;
+  }
+}
+
 @layer components {
   .input {
     @apply w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-base font-bold text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100 disabled:bg-slate-100 disabled:text-slate-400;

@@ -206,8 +206,8 @@ export function MaintenanceSchedulePanel({ auth, machines, plans, onChanged }: {
       <Table head={['الجهاز', 'مهمة الصيانة', 'الدورية', 'آخر تنفيذ', 'الاستحقاق', 'المتبقي', 'الحالة', ...(canManage ? [''] : [])]} empty={rows.length === 0}>
         {rows.map((r) => (
           <tr key={`${num(r.machineID)}-${num(r.maintenancePlanID)}`} className={`border-t border-slate-100 ${r.dueStatus === 'OVERDUE' ? 'bg-rose-50/60' : r.dueStatus === 'DUE_SOON' ? 'bg-amber-50/60' : ''}`}>
-            <td className="p-3 font-bold">{machineLabel(r)}<div className="text-xs font-normal text-slate-500">{String(r.statusNameAr ?? '')}</div></td>
-            <td className="p-3">{String(r.taskNameAr ?? '')}{r.instructions ? <div className="text-xs text-slate-500">{String(r.instructions)}</div> : null}</td>
+            <td className="p-3 font-bold whitespace-nowrap">{machineLabel(r)}<div className="text-xs font-normal text-slate-500">{String(r.statusNameAr ?? '')}</div></td>
+            <td className="min-w-56 p-3">{String(r.taskNameAr ?? '')}{r.instructions ? <div className="text-xs text-slate-500">{String(r.instructions)}</div> : null}</td>
             <td className="p-3 whitespace-nowrap">{intervalText(r)}</td>
             <td className="p-3 whitespace-nowrap">{r.lastDoneAt ? day(r.lastDoneAt) : <span className="text-slate-400">لم تسجل بعد</span>}</td>
             <td className="p-3 whitespace-nowrap">{r.dueDate ? day(r.dueDate) : `${num(r.usedSinceLast)} ${String(r.remainingUnit ?? '')} منذ آخر تنفيذ`}</td>
@@ -349,7 +349,7 @@ export function MaintenancePlansPanel({ auth, machines, plans, onChanged }: { au
   }
 
   return (
-    <div className="grid gap-6 xl:grid-cols-[1fr_380px]">
+    <div className="grid gap-6 grid-cols-[minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_380px]">
       <Panel>
         <h3 className="mb-4 text-lg font-black">برنامج الصيانة الدورية</h3>
         <Table head={['المهمة', 'الأجهزة', 'الدورية', 'التنبيه قبل', 'نُفذت', 'الحالة', ...(canManage ? [''] : [])]} empty={plans.length === 0}>
@@ -444,7 +444,7 @@ export function MachineStatisticsPanel({ auth, machines }: { auth: AuthState; ma
   const subtitle = `من ${filter.from} إلى ${filter.to}`
 
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <Panel>
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <h3 className="text-lg font-black">إحصائيات أجهزة الغسيل</h3>

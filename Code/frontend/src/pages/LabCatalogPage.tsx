@@ -149,7 +149,7 @@ export function LabCatalogPage({ auth }: { auth: AuthState }) {
   const setComp = (index: number, patch: ApiRow) => components && setComponents({ ...components, rows: components.rows.map((x, i) => (i === index ? { ...x, ...patch } : x)) })
 
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <Panel>
         <div className="flex flex-wrap items-center gap-2">
           <div>

@@ -120,7 +120,7 @@ export function MachinesPage({ auth, view = 'list', editId = null }: { auth: Aut
   }
 
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <Panel>
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div><h2 className="text-xl font-black">إدارة أجهزة الغسيل الكلوي</h2><p className="mt-1 text-sm text-slate-500">تسجيل الأجهزة، الحالة التشغيلية، الصيانة، وسجل الاستخدام المرتبط بجلسات المرضى.</p></div>

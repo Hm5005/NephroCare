@@ -108,7 +108,7 @@ export function OperationsPage({ auth }: { auth: AuthState }) {
   ] as const).filter(([id]) => allowed[id])
 
   return (
-    <div className="grid gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
       <Panel>
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
@@ -123,18 +123,18 @@ export function OperationsPage({ auth }: { auth: AuthState }) {
 
       {tab === 'emr' && allowed.emr && <ClinicalEmrScreen auth={auth} lookups={lookups} patientId={patientId} setPatientId={setPatientId} clinical={clinical} timeline={emrTimeline} diagnosisName={diagnosisName} setDiagnosisName={setDiagnosisName} diagnosisType={diagnosisType} setDiagnosisType={setDiagnosisType} chiefComplaint={chiefComplaint} setChiefComplaint={setChiefComplaint} clinicalFindings={clinicalFindings} setClinicalFindings={setClinicalFindings} visitNotes={visitNotes} setVisitNotes={setVisitNotes} nextVisitDate={nextVisitDate} setNextVisitDate={setNextVisitDate} notify={notify} />}
 
-      {tab === 'emr' && allowed.emr && <div className="grid gap-6 xl:grid-cols-[420px_1fr]"><Panel><h3 className="mb-4 text-lg font-black">ملف المريض السريري</h3><label className="field">المريض<select className="input" value={patientId} onChange={(e) => setPatientId(Number(e.target.value) || '')}><option value="">اختر المريض</option>{lookups?.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><form className="mt-5 grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ التشخيص', () => api('/api/clinical/diagnoses', { method: 'POST', body: JSON.stringify({ patientId, diagnosisName, diagnosisType: 'PRIMARY', diagnosedAt: new Date().toISOString().slice(0, 10) }) }, auth.token)) }}><input className="input" value={diagnosisName} onChange={(e) => setDiagnosisName(e.target.value)} placeholder="التشخيص الأساسي أو المصاحب" /><button className="btn-primary">حفظ التشخيص</button></form><form className="mt-5 grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ الزيارة السريرية', () => api('/api/clinical/visits', { method: 'POST', body: JSON.stringify({ patientId, visitDateTime: new Date().toISOString(), visitType: 'FOLLOW_UP', doctorStaffId: auth.user.staffId, doctorNotes: visitNotes, recommendations: visitNotes }) }, auth.token)) }}><textarea className="input min-h-24" value={visitNotes} onChange={(e) => setVisitNotes(e.target.value)} placeholder="ملاحظات الطبيب والتوصيات العلاجية" /><button className="btn-primary">حفظ زيارة / تدخل طبي</button></form></Panel><Panel><SectionRows title="التشخيصات" rows={clinical?.diagnoses ?? []} /><SectionRows title="الزيارات والتدخلات" rows={clinical?.visits ?? []} /><SectionRows title="الأدوية الحالية" rows={clinical?.currentMedications ?? []} /></Panel></div>}
+      {tab === 'emr' && allowed.emr && <div className="grid gap-6 xl:grid-cols-[420px_minmax(0,1fr)]"><Panel><h3 className="mb-4 text-lg font-black">ملف المريض السريري</h3><label className="field">المريض<select className="input" value={patientId} onChange={(e) => setPatientId(Number(e.target.value) || '')}><option value="">اختر المريض</option>{lookups?.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><form className="mt-5 grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ التشخيص', () => api('/api/clinical/diagnoses', { method: 'POST', body: JSON.stringify({ patientId, diagnosisName, diagnosisType: 'PRIMARY', diagnosedAt: new Date().toISOString().slice(0, 10) }) }, auth.token)) }}><input className="input" value={diagnosisName} onChange={(e) => setDiagnosisName(e.target.value)} placeholder="التشخيص الأساسي أو المصاحب" /><button className="btn-primary">حفظ التشخيص</button></form><form className="mt-5 grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ الزيارة السريرية', () => api('/api/clinical/visits', { method: 'POST', body: JSON.stringify({ patientId, visitDateTime: new Date().toISOString(), visitType: 'FOLLOW_UP', doctorStaffId: auth.user.staffId, doctorNotes: visitNotes, recommendations: visitNotes }) }, auth.token)) }}><textarea className="input min-h-24" value={visitNotes} onChange={(e) => setVisitNotes(e.target.value)} placeholder="ملاحظات الطبيب والتوصيات العلاجية" /><button className="btn-primary">حفظ زيارة / تدخل طبي</button></form></Panel><Panel><SectionRows title="التشخيصات" rows={clinical?.diagnoses ?? []} /><SectionRows title="الزيارات والتدخلات" rows={clinical?.visits ?? []} /><SectionRows title="الأدوية الحالية" rows={clinical?.currentMedications ?? []} /></Panel></div>}
 
 
 
 
-      {tab === 'infection' && allowed.infection && <div className="grid gap-6 xl:grid-cols-[420px_1fr]"><Panel><h3 className="mb-4 text-lg font-black">فحص ومتابعة العدوى</h3><form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ فحص العدوى', () => api('/api/infection/screenings', { method: 'POST', body: JSON.stringify({ patientId: screeningPatientId, screeningDate: new Date().toISOString().slice(0, 10), hivResult: 'NEGATIVE', hcvResult: 'NEGATIVE', hbvResult: 'NEGATIVE' }) }, auth.token)) }}><select className="input" value={screeningPatientId} onChange={(e) => setScreeningPatientId(Number(e.target.value) || '')}><option value="">اختر المريض</option>{lookups?.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn-primary">تسجيل فحص سلبي</button></form></Panel><Panel><SectionRows title="تصنيف العدوى آخر 30 يوم" rows={infection?.byType ?? []} /><SectionRows title="فحوصات العدوى" rows={infection?.screenings ?? []} /></Panel></div>}
+      {tab === 'infection' && allowed.infection && <div className="grid gap-6 xl:grid-cols-[420px_minmax(0,1fr)]"><Panel><h3 className="mb-4 text-lg font-black">فحص ومتابعة العدوى</h3><form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ فحص العدوى', () => api('/api/infection/screenings', { method: 'POST', body: JSON.stringify({ patientId: screeningPatientId, screeningDate: new Date().toISOString().slice(0, 10), hivResult: 'NEGATIVE', hcvResult: 'NEGATIVE', hbvResult: 'NEGATIVE' }) }, auth.token)) }}><select className="input" value={screeningPatientId} onChange={(e) => setScreeningPatientId(Number(e.target.value) || '')}><option value="">اختر المريض</option>{lookups?.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn-primary">تسجيل فحص سلبي</button></form></Panel><Panel><SectionRows title="تصنيف العدوى آخر 30 يوم" rows={infection?.byType ?? []} /><SectionRows title="فحوصات العدوى" rows={infection?.screenings ?? []} /></Panel></div>}
 
       {tab === 'reports' && allowed.reports && <OfficialReportsPanel auth={auth} />}
       {tab === 'reports' && allowed.reports && <Panel><SectionRows title="متابعة الأطباء والحالات النشطة" rows={reports?.doctorsActive ?? []} /><SectionRows title="تقارير سكانية" rows={reports?.population ?? []} /><SectionRows title="الجلسات الشهرية" rows={reports?.sessionMonthly ?? []} /><SectionRows title="التحاليل الحرجة" rows={reports?.labCritical ?? []} /></Panel>}
 
       {tab === 'archive' && allowed.archive && (
-        <div className="grid gap-6 xl:grid-cols-[420px_1fr]">
+        <div className="grid gap-6 xl:grid-cols-[420px_minmax(0,1fr)]">
           <Panel>
             <h3 className="mb-4 text-lg font-black">الأرشفة الإلكترونية</h3>
             <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم رفع المستند وأرشفته داخل ملف المريض', uploadArchiveDocument) }}>
@@ -256,7 +256,7 @@ function ClinicalEmrScreen({
   })
 
   return (
-    <div className="clinical-emr-screen grid gap-6">
+    <div className="clinical-emr-screen grid grid-cols-[minmax(0,1fr)] gap-6">
       <style>{'.clinical-emr-screen + .grid.gap-6{display:none}'}</style>
       <section className="overflow-hidden rounded-[28px] border border-sky-100 bg-white shadow-sm">
         <div className="bg-gradient-to-l from-sky-950 via-cyan-800 to-emerald-700 p-6 text-white">
@@ -308,7 +308,7 @@ function ClinicalEmrScreen({
         <EmrMetric label="حرجة" value={criticalEvents.length} tone="critical" />
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[420px_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[420px_minmax(0,1fr)]">
         <div className="grid gap-6">
           <Panel>
             <h4 className="mb-4 text-lg font-black">إضافة تشخيص سريري</h4>
@@ -336,8 +336,8 @@ function ClinicalEmrScreen({
           </Panel>
         </div>
 
-        <div className="grid gap-6">
-          <div className="grid gap-6 xl:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
+          <div className="grid gap-6 xl:grid-cols-[repeat(2,minmax(0,1fr))]">
             <Panel><SectionRows title="التشخيصات النشطة" rows={clinical?.diagnoses ?? []} /></Panel>
             <Panel><SectionRows title="الأدوية الحالية" rows={clinical?.currentMedications ?? []} /></Panel>
           </div>

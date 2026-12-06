@@ -407,7 +407,7 @@ export function AppShell({
       {open && <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setOpen(false)} />}
       <main className="min-w-0">
         <header className="sticky top-0 z-20 border-b border-white/70 bg-white/82 px-4 py-4 shadow-sm shadow-slate-200/60 backdrop-blur-xl lg:px-8">
-          <div className="grid gap-4 xl:grid-cols-[1fr_minmax(360px,560px)_auto] xl:items-center">
+          <div className="grid gap-4 xl:grid-cols-[minmax(260px,1fr)_minmax(280px,460px)_auto] xl:items-center">
             <div className="flex min-w-0 items-center gap-3">
               <button className="rounded-xl border border-slate-200 p-2 lg:hidden" onClick={() => setOpen(true)}>
                 <Menu />
@@ -425,7 +425,7 @@ export function AppShell({
               )}
               <div className="min-w-0">
                 {/* شريط مسار التنقل التفاعلي (Interactive Breadcrumbs) */}
-                <nav className="flex items-center gap-1.5 text-xs font-bold text-slate-400 mb-1" aria-label="Breadcrumb">
+                <nav className="mb-1 flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs font-bold text-slate-400" aria-label="Breadcrumb">
                   <button type="button" onClick={() => setPage(startPageFor(auth).page)} className="hover:text-sky-600 hover:underline transition">
                     الرئيسية
                   </button>
@@ -444,7 +444,7 @@ export function AppShell({
                     </>
                   )}
                 </nav>
-                <h1 className="truncate text-xl font-black text-slate-950">{cleanPageTitle[page as Page] ?? pageTitle[page as Page]}</h1>
+                <h1 className="line-clamp-2 text-xl font-black leading-snug text-slate-950">{cleanPageTitle[page as Page] ?? pageTitle[page as Page]}</h1>
                 <p className="mt-0.5 hidden max-w-4xl text-xs font-bold leading-5 text-slate-500 2xl:block">{pageDescription[page as Page] ?? pageDescription[activePage] ?? APP_DESCRIPTION}</p>
               </div>
             </div>
