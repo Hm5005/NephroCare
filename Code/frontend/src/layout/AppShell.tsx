@@ -1,8 +1,9 @@
 import type { LucideIcon } from 'lucide-react'
-import { Activity, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, FolderArchive, Gauge, HeartPulse, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, MonitorCog, PackageSearch, PanelRightClose, PanelRightOpen, Pill, PlusSquare, Search, ShoppingBag, Shield, Stethoscope, UserRound, UsersRound, X } from 'lucide-react'
+import { Activity, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, FolderArchive, Gauge, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, MonitorCog, PackageSearch, PanelRightClose, PanelRightOpen, Pill, PlusSquare, Search, ShoppingBag, Shield, Stethoscope, UserRound, UsersRound, X } from 'lucide-react'
 import type { FormEvent, ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import { AlertsBell } from '../components/AlertsBell'
+import { KidneyIcon } from '../components/KidneyIcon'
 import { canAccessPage, startPageFor } from '../lib/access'
 import { api } from '../lib/api'
 import { patientFileNoFromScan } from '../lib/scan'
@@ -292,7 +293,7 @@ export function AppShell({
         <div className={`mb-4 flex items-center ${navCollapsed ? 'justify-between lg:justify-center' : 'justify-between'}`}>
           <div className="flex items-center gap-3">
             <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-cyan-400/15 text-cyan-100 ring-1 ring-cyan-200/20">
-              <HeartPulse />
+              <KidneyIcon />
             </div>
             <div className={navCollapsed ? 'lg:hidden' : ''}>
               <b className="text-lg">مِراس</b>

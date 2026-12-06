@@ -1,4 +1,5 @@
-import { Activity, AlertTriangle, BadgeCheck, HeartPulse, MonitorCog } from 'lucide-react'
+import { Activity, AlertTriangle, BadgeCheck, MonitorCog } from 'lucide-react'
+import { KidneyIcon } from '../components/KidneyIcon'
 import type { LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
@@ -36,7 +37,7 @@ export function LoginPage({ onLogin }: { onLogin: (auth: AuthState) => void }) {
         <div className="hidden min-h-[620px] bg-gradient-to-br from-sky-700 via-cyan-700 to-emerald-600 p-10 text-white xl:block">
           <div className="flex items-center gap-3">
             <div className="grid h-14 w-14 place-items-center rounded-2xl bg-white/18">
-              <HeartPulse className="h-8 w-8" />
+              <KidneyIcon className="h-8 w-8" />
             </div>
             <div>
               <p className="text-sm text-cyan-100">مِراس</p>
@@ -64,7 +65,7 @@ export function LoginPage({ onLogin }: { onLogin: (auth: AuthState) => void }) {
         <form onSubmit={submit} className="p-8 sm:p-12">
           <div className="mb-8 flex items-center gap-3 xl:hidden">
             <div className="grid h-12 w-12 place-items-center rounded-2xl bg-sky-100 text-sky-700">
-              <HeartPulse />
+              <KidneyIcon />
             </div>
             <div>
               <p className="text-xs text-slate-500">مِراس</p>
