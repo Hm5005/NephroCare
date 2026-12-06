@@ -826,11 +826,8 @@ VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), N'ISSUE', 0, @Qty, @UnitC
 
     private static async Task<int> GetDefaultInventoryLocationAsync(SqlConnection conn, SqlTransaction tx)
     {
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT TOP 1 InventoryLocationID FROM inventory.InventoryLocations WHERE IsActive = 1 ORDER BY InventoryLocationID;";
-        var value = await cmd.ExecuteScalarAsync();
-        return value is null or DBNull ? 0 : Convert.ToInt32(value);
+        // Sessions take consumables from the department store (else the main store), never from the pharmacy.
+        return await StockLedger.SessionStoreAsync(conn, tx);
     }
 
     private static async Task UpdateSessionCostsAsync(SqlConnection conn, SqlTransaction tx, long sessionId, decimal inventoryCost)

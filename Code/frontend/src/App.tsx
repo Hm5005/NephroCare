@@ -24,6 +24,8 @@ const SessionsPage = lazy(() => import('./pages/SessionsPages').then((m) => ({ d
 const SessionFormPage = lazy(() => import('./pages/SessionsPages').then((m) => ({ default: m.SessionFormPage })))
 const StaffUsersPage = lazy(() => import('./pages/StaffUsersPage').then((m) => ({ default: m.StaffUsersPage })))
 const StoresManagementPage = lazy(() => import('./pages/StoresPage').then((m) => ({ default: m.StoresManagementPage })))
+const PharmacyPage = lazy(() => import('./pages/PharmacyPage').then((m) => ({ default: m.PharmacyPage })))
+const MedicationBagsPage = lazy(() => import('./pages/MedicationBagsPage').then((m) => ({ default: m.MedicationBagsPage })))
 
 const routeOf = (page: Page, id: number | null = null, sessionId: number | null = null): Route => ({ page, id, sessionId })
 
@@ -144,6 +146,8 @@ function App() {
           {currentPage === 'operations' && <OperationsPage auth={auth} />}
           {currentPage === 'machines' && <MachinesPage auth={auth} />}
           {currentPage === 'stores' && <StoresManagementPage auth={auth} initialScreen={drilldown.storesScreen} />}
+          {currentPage === 'pharmacy' && <PharmacyPage auth={auth} />}
+          {currentPage === 'medbags' && <MedicationBagsPage auth={auth} />}
         </Suspense>
       </AppShell>
     </div>

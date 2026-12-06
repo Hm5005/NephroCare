@@ -190,6 +190,9 @@ VALUES (@PatientID, @DiagnosisCode, @DiagnosisName, @DiagnosisType, @DiagnosedAt
                 categories = await LookupAsync(conn, "SELECT ItemCategoryID, CategoryCode, CategoryNameAr FROM ref.InventoryItemCategories WHERE IsActive = 1 ORDER BY CategoryNameAr"),
                 units = await LookupAsync(conn, "SELECT UnitID, UnitCode, UnitNameAr FROM ref.UnitsOfMeasure WHERE IsActive = 1 ORDER BY UnitID"),
                 locations = await LookupAsync(conn, "SELECT InventoryLocationID, LocationCode, LocationNameAr FROM inventory.InventoryLocations WHERE IsActive = 1 ORDER BY LocationNameAr"),
+                mainStoreLocations = await LookupAsync(conn, "SELECT InventoryLocationID, LocationCode, LocationNameAr FROM inventory.InventoryLocations WHERE IsActive = 1 AND IsMainStore = 1 ORDER BY LocationNameAr"),
+                pharmacyLocations = await LookupAsync(conn, "SELECT InventoryLocationID, LocationCode, LocationNameAr FROM inventory.InventoryLocations WHERE IsActive = 1 AND IsPharmacy = 1 ORDER BY LocationNameAr"),
+                storeLocations = await LookupAsync(conn, "SELECT InventoryLocationID, LocationCode, LocationNameAr FROM inventory.InventoryLocations WHERE IsActive = 1 AND IsPharmacy = 0 ORDER BY IsMainStore DESC, LocationNameAr"),
                 suppliers = await LookupAsync(conn, "SELECT SupplierID, ISNULL(SupplierCode, N''), SupplierNameAr FROM inventory.Suppliers WHERE IsActive = 1 ORDER BY SupplierNameAr"),
                 medications = await LookupAsync(conn, "SELECT MedicationID, ISNULL(MedicationCode, N''), MedicationNameAr FROM pharmacy.Medications WHERE IsActive = 1 ORDER BY MedicationNameAr"),
                 patients = await LookupAsync(conn, "SELECT PatientID, MedicalRecordNo, FullNameAr FROM core.Patients WHERE PatientStatusID <> 2 ORDER BY FullNameAr")
@@ -629,6 +632,8 @@ ORDER BY i.PurchaseReceiptItemID;";
         if (input.InventoryLocationId <= 0) errors.Add("اختر المخزن المستلم.");
         else if (await ScalarAsync<int>(conn, tx, "SELECT COUNT(*) FROM inventory.InventoryLocations WHERE InventoryLocationID=@ID AND IsActive=1", input.InventoryLocationId) == 0)
             errors.Add("المخزن المختار غير موجود أو موقوف.");
+        else if (await ScalarAsync<int>(conn, tx, "SELECT COUNT(*) FROM inventory.InventoryLocations WHERE InventoryLocationID=@ID AND IsMainStore=1", input.InventoryLocationId) == 0)
+            errors.Add("التوريد من الموردين يدخل المخزن الرئيسي فقط. الصيدلية والأقسام تحمل منه بسند تحويل.");
         var invoiceNo = input.InvoiceNo?.Trim();
         if (string.IsNullOrWhiteSpace(invoiceNo)) errors.Add("رقم فاتورة المورد مطلوب.");
         else if (input.SupplierId is > 0)
@@ -1367,6 +1372,8 @@ VALUES (@IssueID, @ItemID, @BatchID, @DoseText, @Qty, @UnitID, @UnitCost, @Notes
         var sessionId = await ScalarAsync<long?>(conn, tx, "SELECT DialysisSessionID FROM inventory.IssueVouchers WHERE IssueVoucherID=@ID", issueId);
         if (sessionId.HasValue)
             await EnsureSessionOpenForIssueAsync(conn, tx, sessionId.Value);
+        // A bag delivery spends the stock that bag reserved at preparation.
+        var bagId = await ScalarAsync<long?>(conn, tx, "SELECT MedicationBagID FROM inventory.IssueVouchers WHERE IssueVoucherID=@ID", issueId);
 
         await using var lines = conn.CreateCommand();
         lines.Transaction = tx;
@@ -1391,7 +1398,7 @@ WHERE v.IssueVoucherID = @ID;";
             var chosenBatch = row["inventoryBatchID"] is null ? (long?)null : Convert.ToInt64(row["inventoryBatchID"]);
             var presetCost = row["unitCost"] is null ? (decimal?)null : Convert.ToDecimal(row["unitCost"]);
             // FEFO across as many batches as needed; each extra batch becomes its own line.
-            var takes = await StockLedger.TakeAsync(conn, tx, itemId, locationId, chosenBatch, qty);
+            var takes = await StockLedger.TakeAsync(conn, tx, itemId, locationId, chosenBatch, qty, bagId);
             for (var i = 0; i < takes.Count; i++)
             {
                 var take = takes[i];
@@ -1743,6 +1750,8 @@ WHERE b.MedicationBagID=@ID;", input.MedicationBagId);
         if (status is null) return Results.NotFound(new { success = false, message = "شنطة الدواء غير موجودة" });
         if (!status.Equals("DRAFT", StringComparison.OrdinalIgnoreCase) && !status.Equals("APPROVED", StringComparison.OrdinalIgnoreCase))
             return Results.BadRequest(new { success = false, message = "لا يمكن إضافة أصناف بعد تجهيز أو تسليم الشنطة. أعدها لمسودة بصلاحية إدارية إذا كان التعديل مبررًا." });
+        // Medication bags are prepared and dispensed from the pharmacy stock only.
+        var pharmacyLocation = await StockLedger.PharmacyLocationAsync(conn, null);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = @"
 INSERT INTO pharmacy.MonthlyMedicationBagItems
@@ -1753,7 +1762,7 @@ VALUES (@MedicationBagID, @MedicationID, @InventoryItemID, @InventoryLocationID,
         Add(cmd, "@MedicationBagID", input.MedicationBagId);
         Add(cmd, "@MedicationID", input.MedicationId);
         Add(cmd, "@InventoryItemID", input.InventoryItemId);
-        Add(cmd, "@InventoryLocationID", input.InventoryLocationId);
+        Add(cmd, "@InventoryLocationID", pharmacyLocation);
         Add(cmd, "@RouteID", input.RouteId);
         Add(cmd, "@DoseText", input.DoseText);
         Add(cmd, "@FrequencyText", input.FrequencyText);
@@ -1789,18 +1798,18 @@ SELECT MedicationBagItemID, InventoryItemID, InventoryLocationID, InventoryBatch
 FROM pharmacy.MonthlyMedicationBagItems
 WHERE MedicationBagID=@ID AND InventoryItemID IS NOT NULL AND Quantity > 0;", id);
             if (items.Count == 0) throw new InvalidOperationException("لا توجد أصناف مخزنية داخل الشنطة لتجهيزها.");
+            var pharmacyLocation = await StockLedger.PharmacyLocationAsync(conn, (SqlTransaction)tx);
 
             foreach (var row in items)
             {
                 var lineId = Convert.ToInt64(row["medicationBagItemID"]);
                 var itemId = Convert.ToInt32(row["inventoryItemID"]);
-                var locationId = row["inventoryLocationID"] is null ? input.InventoryLocationId : Convert.ToInt32(row["inventoryLocationID"]);
+                var locationId = pharmacyLocation;
                 var qty = Convert.ToDecimal(row["quantity"]);
-                if (locationId <= 0) throw new InvalidOperationException($"يجب تحديد مخزن صالح للصنف رقم {itemId} قبل تجهيز الشنطة.");
-                var chosenBatch = row["inventoryBatchID"] is null ? (long?)null : Convert.ToInt64(row["inventoryBatchID"]);
                 await StockLedger.LockAsync(conn, (SqlTransaction)tx, itemId, locationId);
-                // Checks the whole usable balance (FEFO across batches, expired excluded), not just the first batch.
-                var takes = await StockLedger.TakeAsync(conn, (SqlTransaction)tx, itemId, locationId, chosenBatch, qty);
+                // Checks the free usable balance of the pharmacy (FEFO across batches, expired and other bags' reservations
+                // excluded). Once the bag is PREPARED its quantity stays reserved until delivery.
+                var takes = await StockLedger.TakeAsync(conn, (SqlTransaction)tx, itemId, locationId, null, qty, id);
                 long? batchId = takes[0].BatchId;
                 var unitCost = takes[0].UnitCost;
 

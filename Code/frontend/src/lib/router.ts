@@ -15,7 +15,7 @@ export type Route = {
   sessionId: number | null
 }
 
-const SIMPLE_PAGES: Page[] = ['dashboard', 'enterprise', 'doctor', 'nursing', 'sessions', 'lab', 'patients', 'stores', 'machines', 'staff', 'users', 'operations']
+const SIMPLE_PAGES: Page[] = ['dashboard', 'enterprise', 'doctor', 'nursing', 'sessions', 'lab', 'patients', 'stores', 'pharmacy', 'medbags', 'machines', 'staff', 'users', 'operations']
 
 export function routeToHash(route: Route): string {
   switch (route.page) {

@@ -4,7 +4,6 @@ import { Panel, SectionRows } from '../components/shared'
 import { api } from '../lib/api'
 import { escapeHtml } from '../lib/shared'
 import type { ApiRow, AuthState, DashboardDrilldown, OperationsLookups, StoreItemFilters, StoreItemForm } from '../types'
-import { patientFileNoFromScan } from '../lib/scan'
 import { askConfirm, askReason } from '../lib/dialogs'
 
 async function printPurchaseReceipt(auth: AuthState, receiptId: number) {
@@ -290,7 +289,7 @@ const emptyStoreItemForm: StoreItemForm = {
 }
 
 export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState; initialScreen?: DashboardDrilldown['storesScreen'] }) {
-  const [screen, setScreen] = useState<'dashboard' | 'itemForm' | 'items' | 'suppliers' | 'receipts' | 'issues' | 'returns' | 'transfers' | 'adjustments' | 'disposals' | 'movements' | 'alerts' | 'reports' | 'audit' | 'bags'>(initialScreen ?? 'dashboard')
+  const [screen, setScreen] = useState<'dashboard' | 'itemForm' | 'items' | 'suppliers' | 'receipts' | 'issues' | 'returns' | 'transfers' | 'adjustments' | 'disposals' | 'movements' | 'alerts' | 'reports' | 'audit'>(initialScreen ?? 'dashboard')
   const [lookups, setLookups] = useState<OperationsLookups | null>(null)
   const [dashboard, setDashboard] = useState<Record<string, ApiRow[]> | null>(null)
   const [reports, setReports] = useState<Record<string, ApiRow[]> | null>(null)
@@ -299,11 +298,6 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
   const [suppliers, setSuppliers] = useState<ApiRow[]>([])
   const [receipts, setReceipts] = useState<ApiRow[]>([])
   const [issues, setIssues] = useState<ApiRow[]>([])
-  const [bags, setBags] = useState<ApiRow[]>([])
-  const [dueBags, setDueBags] = useState<ApiRow[]>([])
-  const [bagScan, setBagScan] = useState('')
-  const bagScanFileNo = patientFileNoFromScan(bagScan) ?? (bagScan.trim() || null)
-  const boardBags = bagScanFileNo ? bags.filter((b) => String(b.medicalRecordNo ?? '') === bagScanFileNo) : bags
   const [itemFilters, setItemFilters] = useState<StoreItemFilters>({
     search: '',
     itemType: '',
@@ -353,8 +347,6 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
     notes: '',
   })
   const [voucherItems, setVoucherItems] = useState<VoucherItemRow[]>([{ ...emptyVoucherItem }])
-  const [bagPatientId, setBagPatientId] = useState<number | ''>('')
-  const [bagItem, setBagItem] = useState({ medicationBagId: '' as number | '', inventoryItemId: '' as number | '', inventoryLocationId: '' as number | '', quantity: '' as number | '', unitId: '' as number | '', doseText: '', frequencyText: '', instructions: '' })
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
@@ -380,8 +372,6 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
     setSuppliers(await api<ApiRow[]>('/api/inventory/suppliers', {}, auth.token))
     setReceipts(await api<ApiRow[]>('/api/inventory/receipts', {}, auth.token))
     setIssues(await api<ApiRow[]>('/api/inventory/issues', {}, auth.token))
-    setBags(await api<ApiRow[]>('/api/pharmacy/bags', {}, auth.token))
-    setDueBags(await api<ApiRow[]>('/api/pharmacy/bags/due', {}, auth.token))
   }
 
   useEffect(() => {
@@ -438,14 +428,11 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
     ['movements', 'حركة المخزون'],
     ['alerts', 'التنبيهات'],
     ['reports', 'التقارير'],
-    ['bags', 'شنط الدواء'],
   ] as const
   type StoreScreen = (typeof screens)[number][0]
   const screenLabels = Object.fromEntries(screens) as Record<StoreScreen, string>
   const canInventory = auth.permissions.includes('INVENTORY.VIEW')
-  const canPharmacy = auth.permissions.includes('PHARMACY.VIEW')
   const storeGroups: Array<{ id: string; label: string; screens: StoreScreen[]; show: boolean }> = [
-    { id: 'bags', label: 'شنط الدواء', screens: ['bags'], show: canPharmacy },
     { id: 'overview', label: 'نظرة عامة', screens: ['dashboard', 'alerts', 'movements', 'reports'], show: canInventory },
     { id: 'items', label: 'الأصناف', screens: ['items', 'itemForm', 'suppliers'], show: canInventory },
     { id: 'in', label: 'وارد', screens: ['receipts', 'returns'], show: canInventory },
@@ -458,7 +445,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
   const normalizeNumber = (value: number | '') => value === '' ? null : value
   const itemOptions = items.length ? items : dashboard?.items ?? []
   const itemId = (row: ApiRow) => Number(row.inventoryItemID ?? row.inventoryItemId)
-  const defaultLocationId = lookups?.locations[0]?.id
+  const defaultLocationId = lookups?.storeLocations?.[0]?.id ?? lookups?.locations[0]?.id
   const approveReceipt = (id: number) => notify('تم اعتماد فاتورة التوريد وتحديث الرصيد', () => api(`/api/inventory/receipts/${id}/approve`, { method: 'POST', body: JSON.stringify({ notes: 'اعتماد من شاشة إدارة المخازن' }) }, auth.token))
   const approveIssue = (id: number) => notify('تم اعتماد فاتورة الصرف وخصم الرصيد', () => api(`/api/inventory/issues/${id}/approve`, { method: 'POST', body: JSON.stringify({ notes: 'اعتماد من شاشة إدارة المخازن' }) }, auth.token))
 
@@ -693,9 +680,6 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
     }));
   }
   const approveInventoryVoucher = (kind: 'returns' | 'transfers' | 'adjustments' | 'disposals', id: number) => notify('تم اعتماد السند وتحديث حركة المخزون', () => api(`/api/enterprise/inventory/${kind}/${id}/approve`, { method: 'POST', body: JSON.stringify({ notes: 'اعتماد من شاشة إدارة المخازن' }) }, auth.token))
-  const prepareBag = (id: number) => notify('تم تجهيز شنطة الدواء', () => api(`/api/pharmacy/bags/${id}/prepare`, { method: 'POST', body: JSON.stringify({ inventoryLocationId: defaultLocationId, notes: 'تجهيز من شاشة المخازن' }) }, auth.token))
-  const deliverBag = (id: number) => notify('تم تسليم شنطة الدواء وخصم أصنافها من المخزون', () => api(`/api/pharmacy/bags/${id}/deliver`, { method: 'POST', body: JSON.stringify({ receivedByName: 'المريض', dispensedAt: new Date().toISOString(), notes: 'تسليم من شاشة المخازن' }) }, auth.token))
-  const printBag = (id: number) => notify('تم تجهيز بيانات طباعة استلام الشنطة', () => api(`/api/pharmacy/bags/${id}/receipt`, {}, auth.token))
   const renderInventoryVoucherScreen = (
     kind: 'returns' | 'transfers' | 'adjustments' | 'disposals',
     title: string,
@@ -1054,7 +1038,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
       <Panel>
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           <div>
-            <h2 className="text-xl font-black">إدارة المخازن والصيدلية</h2>
+            <h2 className="text-xl font-black">إدارة المخازن</h2>
             <p className="mt-1 text-sm text-slate-500">قسم مستقل لإدارة الأصناف، الموردين، التوريد، الصرف، الحركة، التنبيهات، وتقارير التكلفة والاستهلاك.</p>
           </div>
         </div>
@@ -1359,7 +1343,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
                 method,
                 body: JSON.stringify({
                   supplierId: normalizeNumber(receiptHeader.supplierId),
-                  inventoryLocationId: receiptHeader.inventoryLocationId || defaultLocationId,
+                  inventoryLocationId: receiptHeader.inventoryLocationId || lookups?.mainStoreLocations?.[0]?.id,
                   receiptDate: new Date().toISOString(),
                   invoiceNo: receiptHeader.invoiceNo,
                   notes: receiptHeader.notes,
@@ -1383,8 +1367,8 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
                   {lookups?.suppliers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                 </select>
                 <select className="input" value={receiptHeader.inventoryLocationId} onChange={(e) => setReceiptHeader({ ...receiptHeader, inventoryLocationId: Number(e.target.value) || '' })}>
-                  <option value="">المخزن المستلم</option>
-                  {lookups?.locations.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  <option value="">المخزن المستلم (المخزن الرئيسي)</option>
+                  {(lookups?.mainStoreLocations ?? lookups?.locations ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                 </select>
                 <input className="input" required value={receiptHeader.invoiceNo} onChange={(e) => setReceiptHeader({ ...receiptHeader, invoiceNo: e.target.value })} placeholder="رقم فاتورة المورد *" />
                 <input className="input" value={receiptHeader.notes} onChange={(e) => setReceiptHeader({ ...receiptHeader, notes: e.target.value })} placeholder="ملاحظات عامة على التوريد" />
@@ -1641,7 +1625,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
                 </select>
                 <select className="input" value={issueHeader.inventoryLocationId} onChange={(e) => setIssueHeader({ ...issueHeader, inventoryLocationId: Number(e.target.value) || '' })}>
                   <option value="">المخزن المنصرف منه</option>
-                  {lookups?.locations.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                  {(lookups?.storeLocations ?? lookups?.locations ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                 </select>
                 <input className="input" value={issueHeader.notes} onChange={(e) => setIssueHeader({ ...issueHeader, notes: e.target.value })} placeholder="ملاحظات الصرف أو سبب الاستهلاك" />
               </div>
@@ -1872,54 +1856,6 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
                 )}
               </tbody>
             </table>
-          </div>
-        </Panel>
-      )}
-      {screen === 'bags' && <div className="grid gap-6 xl:grid-cols-[420px_1fr]"><Panel><h3 className="mb-4 text-lg font-black">شنطة الدواء الشهرية</h3><form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم إنشاء شنطة الدواء', () => api('/api/pharmacy/bags', { method: 'POST', body: JSON.stringify({ patientId: bagPatientId, bagYear: new Date().getFullYear(), bagMonth: new Date().getMonth() + 1, prescribedByStaffId: auth.user.staffId, expectedPickupDate: new Date().toISOString().slice(0, 10) }) }, auth.token)) }}><select className="input" value={bagPatientId} onChange={(e) => setBagPatientId(Number(e.target.value) || '')}><option value="">اختر المريض</option>{lookups?.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn-primary">إنشاء شنطة الشهر</button></form></Panel><Panel><SectionRows title="شنط الدواء الشهرية" rows={bags} /></Panel></div>}
-      {screen === 'bags' && <Panel><h3 className="mb-4 text-lg font-black">إضافة أصناف إلى شنطة الدواء</h3><form className="grid gap-3 md:grid-cols-5" onSubmit={(e) => { e.preventDefault(); notify('تمت إضافة الصنف إلى الشنطة', () => api('/api/pharmacy/bag-items', { method: 'POST', body: JSON.stringify({ ...bagItem, medicationBagId: normalizeNumber(bagItem.medicationBagId), inventoryItemId: normalizeNumber(bagItem.inventoryItemId), inventoryLocationId: normalizeNumber(bagItem.inventoryLocationId) || defaultLocationId, unitId: normalizeNumber(bagItem.unitId), quantity: normalizeNumber(bagItem.quantity) }) }, auth.token)) }}><select className="input" value={bagItem.medicationBagId} onChange={(e) => setBagItem({ ...bagItem, medicationBagId: Number(e.target.value) || '' })}><option value="">اختر الشنطة</option>{bags.map((b) => <option key={String(b.medicationBagID)} value={Number(b.medicationBagID)}>{String(b.bagNo ?? '')} - {String(b.patientName ?? b.fullNameAr ?? '')}</option>)}</select><select className="input" value={bagItem.inventoryItemId} onChange={(e) => setBagItem({ ...bagItem, inventoryItemId: Number(e.target.value) || '' })}><option value="">الصنف</option>{itemOptions.map((x) => <option key={itemId(x)} value={itemId(x)}>{String(x.itemNameAr ?? x.name ?? '')}</option>)}</select><input className="input" type="number" value={bagItem.quantity} onChange={(e) => setBagItem({ ...bagItem, quantity: Number(e.target.value) || '' })} placeholder="الكمية" /><input className="input" value={bagItem.doseText} onChange={(e) => setBagItem({ ...bagItem, doseText: e.target.value })} placeholder="الجرعة" /><button className="btn-primary">إضافة للشنطة</button></form></Panel>}
-      {screen === 'bags' && (
-        <Panel>
-          <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <h3 className="text-lg font-black">لوحة شنط الشهر</h3>
-            {/* Scan the patient's card (or type a file no) to show only that patient's bags before handing them over. */}
-            <div className="flex flex-wrap items-center gap-2">
-              <input className="input w-72" value={bagScan} onChange={(e) => setBagScan(e.target.value)} placeholder="امسح بطاقة المريض أو اكتب رقم الملف" />
-              {bagScanFileNo && <button type="button" className="btn-secondary" onClick={() => setBagScan('')}>عرض الكل</button>}
-            </div>
-          </div>
-          {bagScanFileNo && <p className="mb-3 rounded-2xl bg-sky-50 p-3 text-sm font-bold text-sky-800">{boardBags.length ? `شنط المريض صاحب الملف ${bagScanFileNo}: ${boardBags.length}` : `لا توجد شنط لصاحب الملف ${bagScanFileNo}`}</p>}
-          {dueBags.length > 0 && <div className="mb-4"><SectionRows title="اقترب موعد الاستلام" rows={dueBags} /></div>}
-          <div className="grid gap-4 lg:grid-cols-3">
-            {([
-              ['بانتظار التحضير', ['DRAFT', 'APPROVED'], 'border-amber-200 bg-amber-50'],
-              ['جاهزة للتسليم', ['PREPARED', 'READY'], 'border-sky-200 bg-sky-50'],
-              ['سُلّمت', ['DISPENSED', 'DELIVERED'], 'border-emerald-200 bg-emerald-50'],
-            ] as const).map(([title, codes, tone]) => {
-              const column = boardBags.filter((b) => (codes as readonly string[]).includes(String(b.statusCode ?? '')))
-              return (
-                <div key={title} className={`rounded-2xl border p-3 ${tone}`}>
-                  <h4 className="mb-3 font-black">{title} <span className="text-slate-500">({column.length})</span></h4>
-                  <div className="grid max-h-[520px] gap-2 overflow-y-auto">
-                    {column.map((b) => {
-                      const id = Number(b.medicationBagID)
-                      const code = String(b.statusCode ?? '')
-                      return (
-                        <div key={id} className="rounded-xl bg-white p-3 shadow-sm">
-                          <b className="block">{String(b.patientName ?? b.fullNameAr ?? '')}</b>
-                          <span className="block text-xs text-slate-500">{String(b.bagNo ?? '')} — {String(b.itemCount ?? 0)} أصناف{b.nextPickupDate ? ` — الاستلام ${String(b.nextPickupDate).slice(0, 10)}` : ''}</span>
-                          <div className="mt-2 flex flex-wrap gap-2">
-                            {(code === 'DRAFT' || code === 'APPROVED') && <button className="btn-primary" onClick={() => prepareBag(id)}>تجهيز</button>}
-                            {(code === 'PREPARED' || code === 'READY') && <button className="btn-primary" onClick={() => deliverBag(id)}>تسليم وخصم</button>}
-                            <button className="btn-secondary" onClick={() => printBag(id)}>طباعة</button>
-                          </div>
-                        </div>
-                      )
-                    })}
-                    {!column.length && <p className="rounded-xl bg-white/70 p-3 text-center text-xs font-bold text-slate-500">لا توجد شنط</p>}
-                  </div>
-                </div>
-              )
-            })}
           </div>
         </Panel>
       )}

@@ -16,12 +16,11 @@ export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState
     ['scheduling', '2. المجموعات والجدولة'],
     ['patients', '3. المرضى EMR'],
     ['lab', '4. المختبر LIS'],
-    ['pharmacy', '5. الصيدلية والشنط'],
-    ['infection', '6. مكافحة العدوى'],
-    ['costing', '7. التكلفة'],
-    ['reports', '8. التقارير'],
-    ['audit', '9. سجل النظام'],
-    ['system', '10. الاعتمادية'],
+    ['infection', '5. مكافحة العدوى'],
+    ['costing', '6. التكلفة'],
+    ['reports', '7. التقارير'],
+    ['audit', '8. سجل النظام'],
+    ['system', '9. الاعتمادية'],
   ]
   const [tab, setTab] = useState<EnterpriseTab>('overview')
   const [overview, setOverview] = useState<Record<string, any> | null>(null)
@@ -34,14 +33,12 @@ export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState
   const [scheduleGeneration, setScheduleGeneration] = useState({ fromDate: new Date().toISOString().slice(0, 10), toDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10), treatmentGroupId: '', patientId: '' })
   const [infectionChange, setInfectionChange] = useState({ patientId: '', newInfectionTypeId: '1', reasonText: '' })
   const [costSessionId, setCostSessionId] = useState('')
-  const [monthlyPrescriptionId, setMonthlyPrescriptionId] = useState('')
 
   const endpointForTab = (name: EnterpriseTab) => {
     switch (name) {
       case 'overview': return '/api/enterprise/overview'
       case 'patients': return '/api/enterprise/patients/advanced?pageSize=80'
       case 'scheduling': return '/api/enterprise/scheduling/groups'
-      case 'pharmacy': return '/api/enterprise/pharmacy/monthly-prescriptions'
       case 'lab': return '/api/enterprise/lab/queue'
       case 'infection': return '/api/enterprise/infection/registry'
       case 'costing': return '/api/enterprise/costing/dashboard'
@@ -191,25 +188,6 @@ export function EnterpriseOperationsPage({ auth, onNavigate }: { auth: AuthState
                 <EnterpriseTable title="المجموعات العلاجية والسعة" rows={(data?.groups ?? []) as ApiRow[]} />
                 <EnterpriseTable title="استثناءات العطلات وإعادة الجدولة" rows={(data?.exceptions ?? []) as ApiRow[]} />
                 <EnterpriseTable title="خطط زيادة الجلسات المؤقتة" rows={(data?.temporaryPlans ?? []) as ApiRow[]} />
-              </>
-            )}
-            {tab === 'pharmacy' && (
-              <>
-                <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4">
-                  <h4 className="mb-3 font-black">اعتماد وصفة شهرية وتحويلها إلى شنطة دواء</h4>
-                  <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-                    <select className="input" value={monthlyPrescriptionId} onChange={(event) => setMonthlyPrescriptionId(event.target.value)}>
-                      <option value="">اختر الوصفة الشهرية</option>
-                      {((data?.rows ?? []) as ApiRow[]).filter((row) => !row.convertedToBagID).map((row) => (
-                        <option key={String(row.monthlyMedicationPrescriptionID)} value={String(row.monthlyMedicationPrescriptionID)}>
-                          {String(row.prescriptionNo ?? '')} — {String(row.patientName ?? '')} — {String(row.prescriptionMonth ?? '')}/{String(row.prescriptionYear ?? '')}
-                        </option>
-                      ))}
-                    </select>
-                    <button className="btn-primary" onClick={() => runAction('تم تحويل الوصفة إلى شنطة دواء', () => api(`/api/enterprise/pharmacy/monthly-prescriptions/${monthlyPrescriptionId}/approve-to-bag`, { method: 'POST', body: JSON.stringify({ notes: 'اعتماد من شاشة الصيدلية' }) }, auth.token))}>اعتماد وتحويل</button>
-                  </div>
-                </div>
-                <EnterpriseTable title="الوصفات الشهرية وشنطة الدواء" rows={(data?.rows ?? []) as ApiRow[]} />
               </>
             )}
             {tab === 'lab' && (

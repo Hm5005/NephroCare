@@ -664,7 +664,8 @@ WHERE ds.DialysisSessionID=@ID;", ("@ID", sessionId));
             if (session.Count == 0) return Results.NotFound(new { success = false, message = "الجلسة غير موجودة" });
             if (!string.Equals(Convert.ToString(session["statusCode"]), "OPEN", StringComparison.OrdinalIgnoreCase)) return Bad("لا يمكن صرف أدوية أو مستهلكات إلا على جلسة مفتوحة");
 
-            var locationId = input.InventoryLocationId ?? await ScalarAsync<int?>(conn, (SqlTransaction)tx, "SELECT TOP 1 InventoryLocationID FROM inventory.InventoryLocations WHERE IsActive=1 ORDER BY InventoryLocationID");
+            // Default: the department store (else the main store), never the pharmacy.
+            int? locationId = input.InventoryLocationId ?? await StockLedger.SessionStoreAsync(conn, (SqlTransaction)tx);
             if (locationId is null or <= 0) return Bad("لا يوجد مخزن فعال للصرف");
 
             var issueNo = await Numbering.NextAsync(conn, "ISSUE_VOUCHER", (SqlTransaction)tx);
@@ -1849,6 +1850,18 @@ ORDER BY mp.CreatedAt DESC;");
     private static async Task<IResult> SaveMonthlyPrescriptionAsync(HttpContext ctx, Db db, MonthlyPrescriptionInput input)
     {
         if (!Can(ctx, "PHARMACY.MONTHLY_PRESCRIPTION", "PHARMACY.MANAGE")) return PermissionExtensions.ForbiddenArabic();
+        var rxErrors = new List<string>();
+        if (input.PatientId <= 0) rxErrors.Add("اختر المريض.");
+        if (input.Month is < 1 or > 12 || input.Year < 2000) rxErrors.Add("حدد شهر وسنة الوصفة.");
+        if (input.DoctorStaffId is not > 0) rxErrors.Add("حدد الطبيب الواصف.");
+        var rxLines = input.Items ?? [];
+        if (rxLines.Count == 0) rxErrors.Add("أضف دواء واحدا على الأقل.");
+        for (var i = 0; i < rxLines.Count; i++)
+        {
+            if (rxLines[i].InventoryItemId is not > 0 && rxLines[i].MedicationId is not > 0) rxErrors.Add($"السطر {i + 1}: اختر الدواء.");
+            if (rxLines[i].Quantity <= 0) rxErrors.Add($"السطر {i + 1}: الكمية يجب أن تكون أكبر من صفر.");
+        }
+        if (rxErrors.Count > 0) return Bad(string.Join(Environment.NewLine, rxErrors));
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();

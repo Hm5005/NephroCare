@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { Activity, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, Gauge, HeartPulse, KeyRound, LayoutDashboard, LogOut, Menu, MonitorCog, PackageSearch, Search, Shield, UserRound, UsersRound, X } from 'lucide-react'
+import { Activity, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, Gauge, HeartPulse, KeyRound, LayoutDashboard, LogOut, Menu, MonitorCog, PackageSearch, Pill, Search, ShoppingBag, Shield, UserRound, UsersRound, X } from 'lucide-react'
 import type { FormEvent, ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import { AlertsBell } from '../components/AlertsBell'
@@ -157,7 +157,9 @@ export function AppShell({
       title: 'الملفات والموارد',
       items: [
         { id: 'patients', label: 'إدارة المرضى EMR', icon: UsersRound, hint: 'بحث، ملف، بطاقة، Timeline' },
-        { id: 'stores', label: 'المخازن والصيدلية', icon: PackageSearch, hint: 'أصناف، توريد، صرف، شنط' },
+        { id: 'stores', label: 'المخازن', icon: PackageSearch, hint: 'أصناف، توريد، صرف، تحويل، جرد' },
+        { id: 'pharmacy', label: 'الصيدلية', icon: Pill, hint: 'رصيد الصيدلية وطلبات التحميل' },
+        { id: 'medbags', label: 'شنط الدواء', icon: ShoppingBag, hint: 'الوصفات الشهرية، التجهيز، التسليم' },
         { id: 'machines', label: 'أجهزة الغسيل', icon: Gauge, hint: 'حالة، صيانة، تشغيل' },
       ],
     },
@@ -183,7 +185,9 @@ export function AppShell({
   const activePage = activeParent[page as Page] ?? (page as Page)
   const cleanPageTitle: Partial<Record<Page, string>> = {
     enterprise: 'مركز التشغيل العام والحوكمة',
-    stores: 'إدارة المخازن والصيدلية',
+    stores: 'إدارة المخازن',
+    pharmacy: 'الصيدلية',
+    medbags: 'شنط الدواء الشهرية',
     machines: 'إدارة أجهزة الغسيل',
     dashboard: 'لوحة التحكم التنفيذية',
     doctor: 'شاشة الطبيب',
@@ -201,7 +205,9 @@ export function AppShell({
   }
   const pageTitle: Partial<Record<Page, string>> = {
     enterprise: 'مركز التشغيل الوطني والحوكمة',
-    stores: 'إدارة المخازن والصيدلية',
+    stores: 'إدارة المخازن',
+    pharmacy: 'الصيدلية',
+    medbags: 'شنط الدواء',
     dashboard: 'لوحة التحكم',
     doctor: 'مساحة الطبيب',
     nursing: 'شاشة التمريض',
@@ -228,7 +234,9 @@ export function AppShell({
     sessionForm: 'ملف الجلسة التفصيلي لإدارة بيانات الغسيل والقراءات والأدوية والتحاليل والمضاعفات وقرارات الطبيب، مع منع التعديل بعد الاعتماد.',
     lab: 'إدارة طلبات المختبر ودورة العينة والنتائج والاعتماد، مع تمييز التحاليل الحرجة وربط النتائج مباشرة بملف المريض والجلسة.',
     labForm: 'شاشة إنشاء طلب تحليل أو إدخال واعتماد النتائج، وتشمل التحاليل العادية والمركبة مع الحفظ في الملف الطبي.',
-    stores: 'إدارة المخازن والصيدلية: الأصناف، الموردون، التوريد، الصرف، الحركات، التنبيهات، شنط الدواء، وتقارير الرصيد والتكلفة.',
+    stores: 'إدارة المخازن: الأصناف، الموردون، التوريد للمخزن الرئيسي، الصرف، التحويل وتحميل الصيدلية، الجرد والتسويات، التنبيهات، وتقارير الرصيد والتكلفة.',
+    pharmacy: 'الصيدلية كقسم مستقل: رصيدها الخاص (الصالح والمحجوز والحر والمنتهي)، وطلبات التحميل من المخزن الرئيسي التي يعتمدها أمين المخزن.',
+    medbags: 'شنط الدواء الشهرية: الوصفات الشهرية، إنشاء الشنط وأصنافها، التجهيز من رصيد الصيدلية مع حجز الكمية، ثم التسليم والطباعة.',
     machines: 'إدارة أجهزة الغسيل وحالاتها وسجل استخدامها والصيانة، مع منع استخدام الأجهزة غير النشطة أو المشغولة أو تحت الصيانة.',
     operations: 'شاشة تشغيل إداري وطبي للعمليات العابرة مثل الأرشفة، مكافحة العدوى، التقارير، المتابعة الإدارية، وسجل الإجراءات.',
     staff: 'إدارة بيانات الموظفين العاملين بالمركز، مثل التصنيف الوظيفي والبيانات الشخصية والتعاقد والحالة، لاستخدامها لاحقًا في ربط المستخدمين والعمليات الطبية والإدارية.',

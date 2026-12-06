@@ -120,6 +120,7 @@ app.MapSessionEndpoints();
 app.MapLabEndpoints();
 app.MapDoctorEndpoints();
 app.MapOperationsEndpoints();
+app.MapPharmacyEndpoints();
 app.MapEnterpriseEndpoints();
 
 // Any other non-API address opens the web app (the screens use #/ links, so this is mostly the bare address).

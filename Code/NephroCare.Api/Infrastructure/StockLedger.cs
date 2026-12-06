@@ -75,7 +75,40 @@ WHERE sm.InventoryItemID = @ItemID AND sm.InventoryLocationID = @LocationID
     /// Splits a quantity across batches, earliest expiry first (FEFO), skipping expired batches.
     /// Throws a readable Arabic message when the usable balance is short. Call <see cref="LockAsync(SqlConnection, SqlTransaction, int, int)"/> first.
     /// </summary>
-    public static async Task<List<BatchTake>> AllocateAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId, decimal quantity)
+    /// <summary>
+    /// Quantity held by prepared medication bags that are not delivered yet. Preparing a bag reserves its
+    /// stock; nobody else may spend it until the bag is delivered or cancelled.
+    /// </summary>
+    public static async Task<decimal> ReservedAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId, long? exceptBagId = null)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = @"
+SELECT ISNULL(SUM(bi.Quantity), 0)
+FROM pharmacy.MonthlyMedicationBagItems bi
+INNER JOIN pharmacy.MonthlyMedicationBags b ON b.MedicationBagID = bi.MedicationBagID
+INNER JOIN ref.MedicationBagStatuses s ON s.MedicationBagStatusID = b.MedicationBagStatusID
+WHERE bi.InventoryItemID = @ItemID AND bi.InventoryLocationID = @LocationID
+  AND bi.IsPrepared = 1 AND bi.StockMovementID IS NULL
+  AND s.StatusCode IN (N'PREPARED', N'READY')
+  AND (@Except IS NULL OR b.MedicationBagID <> @Except);";
+        cmd.Parameters.AddWithValue("@ItemID", itemId);
+        cmd.Parameters.AddWithValue("@LocationID", locationId);
+        cmd.Parameters.AddWithValue("@Except", (object?)exceptBagId ?? DBNull.Value);
+        return Convert.ToDecimal(await cmd.ExecuteScalarAsync());
+    }
+
+    private static async Task EnsureNotReservedAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId, decimal usable, decimal quantity, long? exceptBagId)
+    {
+        var reserved = await ReservedAsync(conn, tx, itemId, locationId, exceptBagId);
+        if (reserved > 0 && usable - reserved < quantity)
+        {
+            var name = await ItemNameAsync(conn, tx, itemId);
+            throw new BusinessRuleException($"الرصيد الحر غير كاف للصنف «{name}». الصالح {usable:0.###} منه {reserved:0.###} محجوز لشنط دواء مجهزة، والمطلوب {quantity:0.###}.");
+        }
+    }
+
+    public static async Task<List<BatchTake>> AllocateAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId, decimal quantity, long? exceptBagId = null)
     {
         if (quantity <= 0) throw new BusinessRuleException("الكمية يجب أن تكون أكبر من صفر.");
         await using var cmd = conn.CreateCommand();
@@ -124,11 +157,12 @@ ORDER BY CASE WHEN b.ExpiryDate IS NULL THEN 1 ELSE 0 END, b.ExpiryDate, b.Inven
             var name = await ItemNameAsync(conn, tx, itemId);
             throw new BusinessRuleException($"الرصيد الصالح غير كاف للصنف «{name}». المتاح {total:0.###} والمطلوب {quantity:0.###}.");
         }
+        await EnsureNotReservedAsync(conn, tx, itemId, locationId, total, quantity, exceptBagId);
         return takes;
     }
 
     /// <summary>Checks one chosen batch: not expired and enough balance. Returns its cost.</summary>
-    public static async Task<BatchTake> TakeFromBatchAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId, long batchId, decimal quantity)
+    public static async Task<BatchTake> TakeFromBatchAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId, long batchId, decimal quantity, long? exceptBagId = null)
     {
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
@@ -149,14 +183,53 @@ ORDER BY CASE WHEN b.ExpiryDate IS NULL THEN 1 ELSE 0 END, b.ExpiryDate, b.Inven
         var available = await AvailableAsync(conn, tx, itemId, locationId, batchId);
         if (available < quantity)
             throw new BusinessRuleException($"رصيد التشغيلة {batchNo} غير كاف للصنف «{await ItemNameAsync(conn, tx, itemId)}». المتاح {available:0.###} والمطلوب {quantity:0.###}.");
+        await EnsureNotReservedAsync(conn, tx, itemId, locationId, await AvailableAsync(conn, tx, itemId, locationId), quantity, exceptBagId);
         return new BatchTake(batchId, quantity, cost, batchNo, lotNo, expiry);
     }
 
     /// <summary>Allocation for one voucher line: the chosen batch if any, otherwise FEFO across batches.</summary>
-    public static async Task<List<BatchTake>> TakeAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId, long? batchId, decimal quantity) =>
+    public static async Task<List<BatchTake>> TakeAsync(SqlConnection conn, SqlTransaction tx, int itemId, int locationId, long? batchId, decimal quantity, long? exceptBagId = null) =>
         batchId is long b
-            ? [await TakeFromBatchAsync(conn, tx, itemId, locationId, b, quantity)]
-            : await AllocateAsync(conn, tx, itemId, locationId, quantity);
+            ? [await TakeFromBatchAsync(conn, tx, itemId, locationId, b, quantity, exceptBagId)]
+            : await AllocateAsync(conn, tx, itemId, locationId, quantity, exceptBagId);
+
+    /// <summary>The pharmacy location: medication bags are prepared and dispensed from here only.</summary>
+    public static async Task<int> PharmacyLocationAsync(SqlConnection conn, SqlTransaction? tx)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT TOP 1 InventoryLocationID FROM inventory.InventoryLocations WHERE IsActive = 1 AND IsPharmacy = 1 ORDER BY InventoryLocationID;";
+        var v = await cmd.ExecuteScalarAsync();
+        if (v is null or DBNull) throw new BusinessRuleException("لا توجد صيدلية فعالة معرفة في المواقع.");
+        return Convert.ToInt32(v);
+    }
+
+    /// <summary>The main store: the only place that receives from suppliers and loads the pharmacy.</summary>
+    public static async Task<int> MainStoreAsync(SqlConnection conn, SqlTransaction? tx)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT TOP 1 InventoryLocationID FROM inventory.InventoryLocations WHERE IsActive = 1 AND IsMainStore = 1 ORDER BY InventoryLocationID;";
+        var v = await cmd.ExecuteScalarAsync();
+        if (v is null or DBNull) throw new BusinessRuleException("لا يوجد مخزن رئيسي فعال معرف في المواقع.");
+        return Convert.ToInt32(v);
+    }
+
+    /// <summary>
+    /// Where a dialysis session takes its consumables from: the department store if there is one,
+    /// otherwise the main store. Never the pharmacy.
+    /// </summary>
+    public static async Task<int> SessionStoreAsync(SqlConnection conn, SqlTransaction? tx)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = @"
+SELECT TOP 1 InventoryLocationID FROM inventory.InventoryLocations
+WHERE IsActive = 1 AND IsPharmacy = 0
+ORDER BY IsMainStore, InventoryLocationID;";
+        var v = await cmd.ExecuteScalarAsync();
+        return v is null or DBNull ? 0 : Convert.ToInt32(v);
+    }
 
     public static async Task<string> ItemNameAsync(SqlConnection conn, SqlTransaction tx, int itemId)
     {

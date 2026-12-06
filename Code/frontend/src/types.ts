@@ -69,7 +69,7 @@ export type DashboardDrilldown = {
   patients?: Partial<PatientSearchFilters>
   sessionsDate?: string
   labCriticalOnly?: boolean
-  storesScreen?: 'dashboard' | 'itemForm' | 'items' | 'suppliers' | 'receipts' | 'issues' | 'returns' | 'transfers' | 'adjustments' | 'disposals' | 'movements' | 'alerts' | 'reports' | 'bags'
+  storesScreen?: 'dashboard' | 'itemForm' | 'items' | 'suppliers' | 'receipts' | 'issues' | 'returns' | 'transfers' | 'adjustments' | 'disposals' | 'movements' | 'alerts' | 'reports'
   machinesReport?: 'stopped'
 }
 
@@ -157,7 +157,7 @@ export type PatientForm = {
   patientStatusId: number
 }
 
-export type Page = 'dashboard' | 'enterprise' | 'doctor' | 'nursing' | 'patients' | 'patientForm' | 'patientTimeline' | 'sessions' | 'sessionForm' | 'lab' | 'labForm' | 'staff' | 'users' | 'operations' | 'machines' | 'stores'
+export type Page = 'dashboard' | 'enterprise' | 'doctor' | 'nursing' | 'patients' | 'patientForm' | 'patientTimeline' | 'sessions' | 'sessionForm' | 'lab' | 'labForm' | 'staff' | 'users' | 'operations' | 'machines' | 'stores' | 'pharmacy' | 'medbags'
 
 export type LookupItem = {
   id: number
@@ -758,6 +758,9 @@ export type OperationsLookups = {
   categories: LookupItem[]
   units: LookupItem[]
   locations: LookupItem[]
+  mainStoreLocations?: LookupItem[]
+  pharmacyLocations?: LookupItem[]
+  storeLocations?: LookupItem[]
   suppliers: LookupItem[]
   medications: LookupItem[]
   patients: LookupItem[]
@@ -850,4 +853,4 @@ export type MachineForm = {
   maintenanceNotes: string
 }
 
-export type EnterpriseTab = 'overview' | 'patients' | 'scheduling' | 'pharmacy' | 'lab' | 'infection' | 'costing' | 'reports' | 'audit' | 'system'
+export type EnterpriseTab = 'overview' | 'patients' | 'scheduling' | 'lab' | 'infection' | 'costing' | 'reports' | 'audit' | 'system'
