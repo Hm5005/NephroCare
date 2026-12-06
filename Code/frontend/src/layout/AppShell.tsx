@@ -3,7 +3,7 @@ import { Activity, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, Chevron
 import type { FormEvent, ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import { AlertsBell } from '../components/AlertsBell'
-import { KidneyIcon } from '../components/KidneyIcon'
+import { BrandLogo } from '../components/BrandLogo'
 import { canAccessPage, startPageFor } from '../lib/access'
 import { api } from '../lib/api'
 import { patientFileNoFromScan } from '../lib/scan'
@@ -292,9 +292,7 @@ export function AppShell({
       <aside className={`${open ? 'translate-x-0' : 'translate-x-full'} fixed inset-y-0 right-0 z-40 flex w-[18rem] flex-col border-l border-white/10 bg-slate-950 text-white shadow-2xl shadow-slate-950/30 transition lg:sticky lg:top-0 lg:h-screen lg:w-auto lg:translate-x-0 ${navCollapsed ? 'p-3 lg:px-3' : 'p-4'}`}>
         <div className={`mb-4 flex items-center ${navCollapsed ? 'justify-between lg:justify-center' : 'justify-between'}`}>
           <div className="flex items-center gap-3">
-            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-cyan-400/15 text-cyan-100 ring-1 ring-cyan-200/20">
-              <KidneyIcon />
-            </div>
+            <BrandLogo />
             <div className={navCollapsed ? 'lg:hidden' : ''}>
               <b className="text-lg">مِراس</b>
               <p className="text-xs font-bold text-cyan-100/70">منصة إدارة مراكز غسيل الكلى</p>

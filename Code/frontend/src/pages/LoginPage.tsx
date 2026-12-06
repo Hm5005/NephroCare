@@ -1,5 +1,5 @@
 import { Activity, AlertTriangle, BadgeCheck, MonitorCog } from 'lucide-react'
-import { KidneyIcon } from '../components/KidneyIcon'
+import { BrandLogo } from '../components/BrandLogo'
 import type { LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
@@ -36,9 +36,7 @@ export function LoginPage({ onLogin }: { onLogin: (auth: AuthState) => void }) {
       <section className="grid w-full max-w-5xl overflow-hidden rounded-[28px] border border-white/70 bg-white/78 shadow-2xl backdrop-blur xl:grid-cols-[1.1fr_.9fr]">
         <div className="hidden min-h-[620px] bg-gradient-to-br from-sky-700 via-cyan-700 to-emerald-600 p-10 text-white xl:block">
           <div className="flex items-center gap-3">
-            <div className="grid h-14 w-14 place-items-center rounded-2xl bg-white/18">
-              <KidneyIcon className="h-8 w-8" />
-            </div>
+            <BrandLogo size="h-16 w-16" />
             <div>
               <p className="text-sm text-cyan-100">مِراس</p>
               <h1 className="text-2xl font-black">{APP_NAME}</h1>
@@ -64,9 +62,7 @@ export function LoginPage({ onLogin }: { onLogin: (auth: AuthState) => void }) {
         </div>
         <form onSubmit={submit} className="p-8 sm:p-12">
           <div className="mb-8 flex items-center gap-3 xl:hidden">
-            <div className="grid h-12 w-12 place-items-center rounded-2xl bg-sky-100 text-sky-700">
-              <KidneyIcon />
-            </div>
+            <BrandLogo size="h-14 w-14" />
             <div>
               <p className="text-xs text-slate-500">مِراس</p>
               <h1 className="text-xl font-black">{APP_NAME}</h1>
