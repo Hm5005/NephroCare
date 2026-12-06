@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { Activity, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, Gauge, HeartPulse, KeyRound, LayoutDashboard, LogOut, Menu, MonitorCog, PackageSearch, Pill, PlusSquare, Search, ShoppingBag, Shield, UserRound, UsersRound, X } from 'lucide-react'
+import { Activity, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, FolderArchive, Gauge, HeartPulse, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, MonitorCog, PackageSearch, PanelRightClose, PanelRightOpen, Pill, PlusSquare, Search, ShoppingBag, Shield, Stethoscope, UserRound, UsersRound, X } from 'lucide-react'
 import type { FormEvent, ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import { AlertsBell } from '../components/AlertsBell'
@@ -31,6 +31,21 @@ export function AppShell({
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
+  // Desktop only: the side menu folded to icons (remembered on this computer).
+  const [navCollapsed, setNavCollapsed] = useState(() => localStorage.getItem('nephrocare.navCollapsed') === '1')
+  const toggleNav = () => setNavCollapsed((value) => {
+    localStorage.setItem('nephrocare.navCollapsed', value ? '0' : '1')
+    return !value
+  })
+  // Menu groups the user folded (remembered); the group holding the open screen always stays open.
+  const [foldedSections, setFoldedSections] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('nephrocare.navFolded') ?? '[]') as string[] } catch { return [] }
+  })
+  const toggleSection = (title: string) => setFoldedSections((list) => {
+    const next = list.includes(title) ? list.filter((t) => t !== title) : [...list, title]
+    localStorage.setItem('nephrocare.navFolded', JSON.stringify(next))
+    return next
+  })
   const [quickSearch, setQuickSearch] = useState('')
   const [patientHits, setPatientHits] = useState<PatientListItem[]>([])
   const [scanError, setScanError] = useState('')
@@ -140,38 +155,48 @@ export function AppShell({
     {
       title: 'القيادة والمتابعة',
       items: [
-        { id: 'dashboard', label: 'لوحة التحكم التنفيذية', icon: LayoutDashboard, hint: 'مؤشرات وتنبيهات وقرارات سريعة' },
+        { id: 'dashboard', label: 'لوحة التحكم', icon: LayoutDashboard, hint: 'مؤشرات وتنبيهات وقرارات سريعة' },
         { id: 'enterprise', label: 'مركز التشغيل العام', icon: MonitorCog, hint: 'متابعة شاملة لكل الوحدات' },
       ],
     },
     {
-      title: 'التشغيل اليومي',
+      title: 'العلاج اليومي',
       items: [
         { id: 'sessions', label: 'مرضى اليوم والجلسات', icon: CalendarClock, hint: 'حضور، غياب، فتح، إنهاء' },
-        { id: 'doctor', label: 'مساحة الطبيب', icon: HeartPulse, hint: 'قرارات وخطة علاج واعتمادات' },
+        { id: 'doctor', label: 'مساحة الطبيب', icon: Stethoscope, hint: 'قرارات وخطة علاج واعتمادات' },
         { id: 'nursing', label: 'شاشة التمريض', icon: Activity, hint: 'قراءات ساعية ومتابعة مباشرة' },
+      ],
+    },
+    {
+      title: 'المرضى',
+      items: [
+        { id: 'patients', label: 'إدارة المرضى', icon: UsersRound, hint: 'بحث، ملف، بطاقة، الملف الزمني' },
+        { id: 'patientRegistry', label: 'سجل المرضى والأرشيف', icon: FolderArchive, hint: 'المرضى السابقون، الملف التاريخي، مستندات من مراكز أخرى' },
+      ],
+    },
+    {
+      title: 'المختبر',
+      items: [
         { id: 'lab', label: 'المختبر والتحاليل', icon: FlaskConical, hint: 'طلبات ونتائج واعتماد' },
-        { id: 'labCatalog', label: 'التحاليل الأساسية ومعدلاتها', icon: FlaskConical, hint: 'قائمة التحاليل والوحدات والمعدلات والحدود الحرجة' },
+        { id: 'labCatalog', label: 'التحاليل الأساسية', icon: ListChecks, hint: 'قائمة التحاليل والوحدات والمعدلات والحدود الحرجة' },
       ],
     },
     {
-      title: 'الملفات والموارد',
+      title: 'الصيدلية والمخازن',
       items: [
-        { id: 'patients', label: 'إدارة المرضى EMR', icon: UsersRound, hint: 'بحث، ملف، بطاقة، Timeline' },
-        { id: 'patientRegistry', label: 'سجل المرضى والأرشيف', icon: UsersRound, hint: 'المرضى السابقون، الملف التاريخي، مستندات من مراكز أخرى' },
-        { id: 'stores', label: 'المخازن', icon: PackageSearch, hint: 'أصناف، توريد، صرف، تحويل، جرد' },
-        { id: 'pharmacy', label: 'الصيدلية', icon: Pill, hint: 'رصيد الصيدلية والصرف المباشر وطلبات التحميل' },
+        { id: 'pharmacy', label: 'الصيدلية', icon: Pill, hint: 'رصيد الصيدلية والصرف بوصفة وطلبات التحميل' },
         { id: 'medbags', label: 'شنط الدواء', icon: ShoppingBag, hint: 'الوصفات الشهرية، التجهيز، التسليم' },
-        { id: 'machines', label: 'أجهزة الغسيل', icon: Gauge, hint: 'حالة، صيانة، تشغيل' },
+        { id: 'stores', label: 'المخازن', icon: PackageSearch, hint: 'أصناف، توريد، صرف، تحويل، جرد' },
       ],
     },
     {
-      title: 'الإدارة والحوكمة',
+      title: 'الأجهزة والإدارة',
       items: [
+        { id: 'machines', label: 'أجهزة الغسيل', icon: Gauge, hint: 'الحالة، الصيانة الدورية، الإحصائيات' },
+        { id: 'operations', label: 'التقارير والأرشفة', icon: ClipboardList, hint: 'التقارير والكشوفات، الأرشفة، مكافحة العدوى' },
         { id: 'staff', label: 'الموظفون', icon: UserRound, hint: 'بيانات العاملين والتصنيفات والوظائف' },
         { id: 'users', label: 'المستخدمون والصلاحيات', icon: Shield, hint: 'حسابات الدخول والأدوار والصلاحيات' },
         { id: 'additions', label: 'الإضافات', icon: PlusSquare, hint: 'إضافة وتعديل: موظف، مستخدم، جهاز، صنف، مورد، موقع' },
-        { id: 'operations', label: 'التشغيل الطبي والإداري', icon: ClipboardList, hint: 'أرشفة، عدوى، تقارير' },
       ],
     },
   ]
@@ -187,6 +212,8 @@ export function AppShell({
     labForm: 'lab',
   }
   const activePage = activeParent[page as Page] ?? (page as Page)
+  const folded = (section: { title: string; items: Array<{ id: Page }> }) =>
+    foldedSections.includes(section.title) && !section.items.some((item) => item.id === activePage)
   const cleanPageTitle: Partial<Record<Page, string>> = {
     enterprise: 'مركز التشغيل العام والحوكمة',
     stores: 'إدارة المخازن',
@@ -207,7 +234,7 @@ export function AppShell({
     labCatalog: 'التحاليل الأساسية ومعدلاتها',
     patientRegistry: 'سجل المرضى والأرشيف',
     labForm: 'طلب ونتائج التحاليل',
-    operations: 'التشغيل الطبي والإداري',
+    operations: 'التقارير والأرشفة',
     staff: 'الموظفون',
     users: 'المستخدمون والصلاحيات',
   }
@@ -230,7 +257,7 @@ export function AppShell({
     labCatalog: 'التحاليل الأساسية',
     patientRegistry: 'سجل المرضى',
     labForm: 'طلب ونتائج التحاليل',
-    operations: 'التشغيل الطبي والإداري',
+    operations: 'التقارير والأرشفة',
     staff: 'الموظفون',
     users: 'المستخدمون والصلاحيات',
   }
@@ -260,14 +287,14 @@ export function AppShell({
     .slice(0, 6)
 
   return (
-    <div className="grid min-h-screen lg:grid-cols-[335px_1fr]">
-      <aside className={`${open ? 'translate-x-0' : 'translate-x-full'} fixed inset-y-0 right-0 z-40 w-[21rem] border-l border-white/10 flex flex-col bg-slate-950 p-5 text-white shadow-2xl shadow-slate-950/30 transition lg:static lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen`}>
-        <div className="mb-8 flex items-center justify-between">
+    <div className={`grid min-h-screen ${navCollapsed ? 'lg:grid-cols-[88px_minmax(0,1fr)]' : 'lg:grid-cols-[280px_minmax(0,1fr)]'}`}>
+      <aside className={`${open ? 'translate-x-0' : 'translate-x-full'} fixed inset-y-0 right-0 z-40 flex w-[18rem] flex-col border-l border-white/10 bg-slate-950 text-white shadow-2xl shadow-slate-950/30 transition lg:sticky lg:top-0 lg:h-screen lg:w-auto lg:translate-x-0 ${navCollapsed ? 'p-3 lg:px-3' : 'p-4'}`}>
+        <div className={`mb-4 flex items-center ${navCollapsed ? 'justify-between lg:justify-center' : 'justify-between'}`}>
           <div className="flex items-center gap-3">
-            <div className="grid h-12 w-12 place-items-center rounded-2xl bg-cyan-400/15 text-cyan-100 ring-1 ring-cyan-200/20">
+            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-cyan-400/15 text-cyan-100 ring-1 ring-cyan-200/20">
               <HeartPulse />
             </div>
-            <div>
+            <div className={navCollapsed ? 'lg:hidden' : ''}>
               <b className="text-lg">مِراس</b>
               <p className="text-xs font-bold text-cyan-100/70">منصة إدارة مراكز غسيل الكلى</p>
             </div>
@@ -276,31 +303,52 @@ export function AppShell({
             <X />
           </button>
         </div>
-        <nav className="flex-1 space-y-5 overflow-y-auto pb-4 pr-1">
-          {navSections.map((section) => (
-            <div key={section.title} className="grid gap-2.5">
-              <p className="px-3 text-xs font-black text-cyan-300 tracking-wider uppercase">{section.title}</p>
-              {section.items.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setPage(item.id)
-                    setOpen(false)
-                  }}
-                  className={`grid grid-cols-[auto_1fr] items-center gap-3.5 rounded-2xl px-4 py-3.5 text-right transition ${
-                    activePage === item.id ? 'bg-cyan-500 text-white shadow-xl shadow-cyan-950/30 ring-1 ring-cyan-300/40' : 'text-slate-100 hover:bg-white/12'
-                  }`}
-                >
-                  <item.icon className="h-6 w-6 shrink-0" />
-                  <span>
-                    <span className="block text-base font-black leading-snug">{item.label}</span>
-                    <span className={`mt-1 block text-xs font-semibold ${activePage === item.id ? 'text-cyan-50' : 'text-slate-400'}`}>{item.hint}</span>
-                  </span>
-                </button>
-              ))}
+        <nav className="flex-1 space-y-3 overflow-y-auto pb-3 pl-1">
+          {navSections.map((section, index) => (
+            <div key={section.title} className="grid gap-0.5">
+              <button
+                type="button"
+                onClick={() => toggleSection(section.title)}
+                aria-expanded={!folded(section)}
+                className={`flex items-center justify-between rounded-lg px-3 pb-0.5 text-[11px] font-black tracking-wider text-cyan-300/90 transition hover:text-cyan-200 ${navCollapsed ? 'lg:hidden' : ''}`}
+              >
+                <span>{section.title}</span>
+                <ChevronDown className={`h-3.5 w-3.5 transition ${folded(section) ? 'rotate-90' : ''}`} />
+              </button>
+              {navCollapsed && index > 0 && <div className="mx-3 mb-1 hidden border-t border-white/10 lg:block" />}
+              {section.items.filter((item) => !folded(section) || navCollapsed || activePage === item.id).map((item) => {
+                const active = activePage === item.id
+                return (
+                  <button
+                    key={item.id}
+                    title={navCollapsed ? `${item.label} — ${item.hint}` : item.hint}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => {
+                      setPage(item.id)
+                      setOpen(false)
+                    }}
+                    className={`relative flex items-center gap-3 rounded-xl px-3 py-1.5 text-right transition ${navCollapsed ? 'lg:justify-center lg:px-0' : ''} ${
+                      active ? 'bg-cyan-500 text-white shadow-lg shadow-cyan-950/30' : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    {active && <span className="absolute inset-y-2 right-0 w-1 rounded-l-full bg-white/90" />}
+                    <item.icon className="h-5 w-5 shrink-0" />
+                    <span className={`truncate text-[15px] font-bold ${navCollapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
+                  </button>
+                )
+              })}
             </div>
           ))}
         </nav>
+        <button
+          type="button"
+          onClick={toggleNav}
+          title={navCollapsed ? 'توسيع القائمة' : 'طي القائمة إلى أيقونات'}
+          className={`mt-2 hidden items-center gap-2 rounded-xl border border-white/10 px-3 py-2 text-sm font-bold text-slate-300 transition hover:bg-white/10 hover:text-white lg:flex ${navCollapsed ? 'justify-center' : ''}`}
+        >
+          {navCollapsed ? <PanelRightOpen className="h-5 w-5" /> : <PanelRightClose className="h-5 w-5" />}
+          {!navCollapsed && <span>طي القائمة</span>}
+        </button>
       </aside>
       {showPasswordModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
@@ -503,7 +551,7 @@ export function AppShell({
               )}
             </div>
             <div className="flex items-center justify-end gap-3">
-              <div className="hidden items-center gap-2 rounded-2xl bg-emerald-50 px-3.5 py-2 text-xs font-black text-emerald-700 ring-1 ring-emerald-100 lg:flex">
+              <div className="hidden items-center gap-2 whitespace-nowrap rounded-2xl bg-emerald-50 px-3.5 py-2 text-xs font-black text-emerald-700 ring-1 ring-emerald-100 lg:flex">
                 <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                 جلسة آمنة
               </div>
