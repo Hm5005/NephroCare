@@ -288,8 +288,8 @@ export function AppShell({
     .slice(0, 6)
 
   return (
-    <div className={`grid min-h-screen ${navCollapsed ? 'lg:grid-cols-[88px_minmax(0,1fr)]' : 'lg:grid-cols-[280px_minmax(0,1fr)]'}`}>
-      <aside className={`${open ? 'translate-x-0' : 'translate-x-full'} fixed inset-y-0 right-0 z-40 flex w-[18rem] flex-col border-l border-white/10 bg-slate-950 text-white shadow-2xl shadow-slate-950/30 transition lg:sticky lg:top-0 lg:h-screen lg:w-auto lg:translate-x-0 ${navCollapsed ? 'p-3 lg:px-3' : 'p-4'}`}>
+    <div className={`grid min-h-screen ${navCollapsed ? 'lg:grid-cols-[88px_minmax(0,1fr)]' : 'lg:grid-cols-[300px_minmax(0,1fr)]'}`}>
+      <aside className={`${open ? 'translate-x-0' : 'translate-x-full'} fixed inset-y-0 right-0 z-40 flex w-[19.5rem] flex-col border-l border-white/10 bg-slate-950 text-white shadow-2xl shadow-slate-950/30 transition lg:sticky lg:top-0 lg:h-screen lg:w-auto lg:translate-x-0 ${navCollapsed ? 'p-3 lg:px-3' : 'p-4'}`}>
         <div className={`mb-4 flex items-center ${navCollapsed ? 'justify-between lg:justify-center' : 'justify-between'}`}>
           <div className="flex items-center gap-3">
             <BrandLogo />
@@ -309,7 +309,7 @@ export function AppShell({
                 type="button"
                 onClick={() => toggleSection(section.title)}
                 aria-expanded={!folded(section)}
-                className={`flex items-center justify-between rounded-lg px-3 pb-0.5 text-[11px] font-black tracking-wider text-cyan-300/90 transition hover:text-cyan-200 ${navCollapsed ? 'lg:hidden' : ''}`}
+                className={`flex items-center justify-between rounded-lg px-3 pb-0.5 text-[13px] font-black tracking-wider text-cyan-300/90 transition hover:text-cyan-200 ${navCollapsed ? 'lg:hidden' : ''}`}
               >
                 <span>{section.title}</span>
                 <ChevronDown className={`h-3.5 w-3.5 transition ${folded(section) ? 'rotate-90' : ''}`} />
@@ -331,8 +331,8 @@ export function AppShell({
                     }`}
                   >
                     {active && <span className="absolute inset-y-2 right-0 w-1 rounded-l-full bg-white/90" />}
-                    <item.icon className="h-5 w-5 shrink-0" />
-                    <span className={`truncate text-[15px] font-bold ${navCollapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
+                    <item.icon className="h-[22px] w-[22px] shrink-0" />
+                    <span className={`truncate text-[17px] font-bold ${navCollapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
                   </button>
                 )
               })}
