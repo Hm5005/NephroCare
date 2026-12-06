@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Panel } from '../components/shared'
+import { CountsPanel, StockAlertsPanel } from '../components/StockControl'
 import { api } from '../lib/api'
 import { downloadExcel, printTable, type ExportColumn } from '../lib/exportTable'
 import type { ApiRow, AuthState } from '../types'
@@ -8,7 +9,7 @@ import type { ApiRow, AuthState } from '../types'
 // expired) and asks the main store to load it. The store keeper approves the load in the stores section;
 // only then does the stock arrive here, with the same batches and expiry dates.
 
-type PharmacyTab = 'stock' | 'requests'
+type PharmacyTab = 'stock' | 'requests' | 'alerts' | 'counts'
 type RequestLine = { inventoryItemId: number | ''; quantity: number | ''; notes: string }
 const emptyLine: RequestLine = { inventoryItemId: '', quantity: '', notes: '' }
 
@@ -18,6 +19,8 @@ const num = (value: unknown) => Number(value ?? 0)
 export function PharmacyPage({ auth }: { auth: AuthState }) {
   const canRequest = auth.permissions.includes('PHARMACY.REQUEST') || auth.permissions.includes('PHARMACY.MANAGE')
   const [tab, setTab] = useState<PharmacyTab>('stock')
+  const canCount = auth.permissions.includes('PHARMACY.MANAGE') || auth.permissions.includes('INVENTORY.COUNT')
+  const [pharmacyLocationId, setPharmacyLocationId] = useState<number | null>(null)
   const [stock, setStock] = useState<ApiRow[]>([])
   const [requests, setRequests] = useState<ApiRow[]>([])
   const [search, setSearch] = useState('')
@@ -28,8 +31,9 @@ export function PharmacyPage({ auth }: { auth: AuthState }) {
   const [error, setError] = useState('')
 
   const load = async () => {
-    const data = await api<{ items: ApiRow[] }>('/api/pharmacy/stock', {}, auth.token)
+    const data = await api<{ items: ApiRow[]; pharmacyLocationId: number }>('/api/pharmacy/stock', {}, auth.token)
     setStock(data.items)
+    setPharmacyLocationId(data.pharmacyLocationId)
     setRequests(await api<ApiRow[]>('/api/pharmacy/requests', {}, auth.token))
   }
 
@@ -85,7 +89,7 @@ export function PharmacyPage({ auth }: { auth: AuthState }) {
           <p className="mt-1 text-sm text-slate-500">رصيد الصيدلية الخاص بها، وطلبات التحميل من المخزن الرئيسي. الصيدلية لا تستلم من الموردين مباشرة.</p>
         </div>
         <div className="mt-4 flex flex-wrap gap-2 border-b border-slate-100 pb-3">
-          {([['stock', 'أصناف ورصيد الصيدلية'], ['requests', 'طلبات التحميل من المخزن']] as const).map(([id, label]) => (
+          {([['stock', 'أصناف ورصيد الصيدلية'], ['alerts', 'التنبيهات'], ['requests', 'طلبات التحميل من المخزن'], ...(canCount ? [['counts', 'جرد الصيدلية']] as const : [])] as ReadonlyArray<readonly [PharmacyTab, string]>).map(([id, label]) => (
             <button key={id} type="button" onClick={() => setTab(id)} className={`rounded-2xl px-4 py-2 text-sm font-black ${tab === id ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>{label}</button>
           ))}
         </div>
@@ -122,6 +126,9 @@ export function PharmacyPage({ auth }: { auth: AuthState }) {
           <p className="mt-2 text-xs font-bold text-slate-500">الأسطر المظللة وصل رصيدها الحر إلى حد إعادة الطلب.</p>
         </Panel>
       )}
+
+      {tab === 'alerts' && <StockAlertsPanel auth={auth} scope="pharmacy" />}
+      {tab === 'counts' && canCount && pharmacyLocationId != null && <CountsPanel auth={auth} locations={[{ id: pharmacyLocationId, name: 'الصيدلية' }]} />}
 
       {tab === 'requests' && (
         <div className="grid gap-6">

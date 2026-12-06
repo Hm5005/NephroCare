@@ -797,10 +797,12 @@ VALUES (@IssueID, @ItemID, @BatchID, @DoseText, @Qty, @UnitCost, @Notes, @BatchN
                 await using var movement = conn.CreateCommand();
                 movement.Transaction = tx;
                 movement.CommandText = @"
+DECLARE @NewMovementIds TABLE (ID BIGINT);
 INSERT INTO inventory.StockMovements
 (InventoryItemID, InventoryBatchID, InventoryLocationID, MovementDate, MovementType, QuantityIn, QuantityOut, UnitCost, ReferenceType, ReferenceID, Notes, CreatedByUserID, IssueVoucherID, IssueVoucherItemID)
-OUTPUT INSERTED.StockMovementID
-VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), N'ISSUE', 0, @Qty, @UnitCost, N'DIALYSIS_SESSION', @SessionID, N'صرف تلقائي من الجلسة', @UserID, @IssueID, @LineID);";
+OUTPUT INSERTED.StockMovementID INTO @NewMovementIds
+VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), N'ISSUE', 0, @Qty, @UnitCost, N'DIALYSIS_SESSION', @SessionID, N'صرف تلقائي من الجلسة', @UserID, @IssueID, @LineID);
+SELECT TOP 1 ID FROM @NewMovementIds;";
                 movement.Parameters.AddWithValue("@ItemID", itemId);
                 movement.Parameters.AddWithValue("@BatchID", take.BatchId);
                 movement.Parameters.AddWithValue("@LocationID", locationId);

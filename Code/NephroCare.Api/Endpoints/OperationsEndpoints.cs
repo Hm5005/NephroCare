@@ -44,7 +44,7 @@ public static class OperationsEndpoints
         inventory.MapPost("/issues/{id:long}/approve", ApproveIssueVoucherAsync);
         inventory.MapPost("/issues/{id:long}/cancel", CancelIssueVoucherAsync);
         inventory.MapGet("/reports", GetInventoryReportsAsync);
-        inventory.MapPost("/counts", CreateInventoryCountAsync);
+        // Counts live in StockControlEndpoints: start (freezes the store), count, approve (adjustment voucher), cancel.
 
         var machines = app.MapGroup("/api/machines").RequireAuthorization().WithTags("Dialysis Machines");
         machines.MapGet("/lookups", GetMachineLookupsAsync);
@@ -796,10 +796,12 @@ WHERE r.PurchaseReceiptID = @ID;";
                 await using var mov = conn.CreateCommand();
                 mov.Transaction = (SqlTransaction)tx;
                 mov.CommandText = @"
+DECLARE @NewMovementIds TABLE (ID BIGINT);
 INSERT INTO inventory.StockMovements
 (InventoryItemID, InventoryBatchID, InventoryLocationID, MovementDate, MovementType, QuantityIn, QuantityOut, UnitCost, ReferenceType, ReferenceID, Notes, CreatedByUserID, SupplierID, PurchaseReceiptID, PurchaseReceiptItemID)
-OUTPUT INSERTED.StockMovementID
-VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), N'RECEIPT', @Qty, 0, @Cost, N'PURCHASE_RECEIPT', @ReceiptID, @Notes, @UserID, @SupplierID, @ReceiptID, @LineID);";
+OUTPUT INSERTED.StockMovementID INTO @NewMovementIds
+VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), N'RECEIPT', @Qty, 0, @Cost, N'PURCHASE_RECEIPT', @ReceiptID, @Notes, @UserID, @SupplierID, @ReceiptID, @LineID);
+SELECT TOP 1 ID FROM @NewMovementIds;";
                 Add(mov, "@ItemID", itemId);
                 Add(mov, "@BatchID", batchId);
                 Add(mov, "@LocationID", locationId);
@@ -1266,56 +1268,6 @@ ORDER BY TotalQty DESC", fromDate, toDate)
         });
     }
 
-    private static async Task<IResult> CreateInventoryCountAsync(HttpContext ctx, Db db, InventoryCountInput input)
-    {
-        if (!ctx.User.HasPermission("INVENTORY.COUNT")) return PermissionExtensions.ForbiddenArabic();
-        if (input.InventoryLocationId <= 0 || input.Items.Count == 0) return Results.BadRequest(new { success = false, message = "المخزن وبنود الجرد مطلوبة" });
-        await using var conn = db.CreateConnection();
-        await conn.OpenAsync();
-        await using var tx = await conn.BeginTransactionAsync();
-        try
-        {
-            var countNo = await Numbering.NextAsync(conn, "INV_COUNT", (SqlTransaction)tx);
-            await using var head = conn.CreateCommand();
-            head.Transaction = (SqlTransaction)tx;
-            head.CommandText = @"
-INSERT INTO inventory.InventoryCounts (CountNo, InventoryLocationID, CountType, CountStatus, StartedByUserID, Notes)
-OUTPUT INSERTED.InventoryCountID
-VALUES (@CountNo, @LocationID, @CountType, N'DRAFT', @UserID, @Notes);";
-            Add(head, "@CountNo", countNo);
-            Add(head, "@LocationID", input.InventoryLocationId);
-            Add(head, "@CountType", string.IsNullOrWhiteSpace(input.CountType) ? "PERIODIC" : input.CountType);
-            Add(head, "@UserID", GetUserId(ctx));
-            Add(head, "@Notes", input.Notes);
-            var countId = Convert.ToInt64(await head.ExecuteScalarAsync());
-
-            foreach (var item in input.Items.Where(x => x.InventoryItemId > 0))
-            {
-                await using var line = conn.CreateCommand();
-                line.Transaction = (SqlTransaction)tx;
-                line.CommandText = @"
-INSERT INTO inventory.InventoryCountItems (InventoryCountID, InventoryItemID, InventoryBatchID, BookQty, CountedQty, UnitCost, Notes)
-VALUES (@CountID, @ItemID, @BatchID, @BookQty, @CountedQty, @UnitCost, @Notes);";
-                Add(line, "@CountID", countId);
-                Add(line, "@ItemID", item.InventoryItemId);
-                Add(line, "@BatchID", item.InventoryBatchId);
-                Add(line, "@BookQty", item.BookQty);
-                Add(line, "@CountedQty", item.CountedQty);
-                Add(line, "@UnitCost", item.UnitCost);
-                Add(line, "@Notes", item.Notes);
-                await line.ExecuteNonQueryAsync();
-            }
-
-            await tx.CommitAsync();
-            return Results.Ok(new { success = true, message = "تم حفظ الجرد", data = new { inventoryCountId = countId, countNo } });
-        }
-        catch
-        {
-            await tx.RollbackAsync();
-            throw;
-        }
-    }
-
     private static async Task<long> CreateIssueVoucherDraftCoreAsync(SqlConnection conn, SqlTransaction tx, HttpContext ctx, IssueVoucherInput input, string issueNo, string issueTypeCode, long? medicationBagId)
     {
         await using var head = conn.CreateCommand();
@@ -1411,10 +1363,12 @@ WHERE v.IssueVoucherID = @ID;";
                 await using var movement = conn.CreateCommand();
                 movement.Transaction = tx;
                 movement.CommandText = @"
+DECLARE @NewMovementIds TABLE (ID BIGINT);
 INSERT INTO inventory.StockMovements
 (InventoryItemID, InventoryBatchID, InventoryLocationID, MovementDate, MovementType, QuantityIn, QuantityOut, UnitCost, ReferenceType, ReferenceID, Notes, CreatedByUserID, IssueVoucherID, IssueVoucherItemID)
-OUTPUT INSERTED.StockMovementID
-VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), N'ISSUE', 0, @Qty, @UnitCost, N'ISSUE_VOUCHER', @IssueID, @Notes, @UserID, @IssueID, @LineID);";
+OUTPUT INSERTED.StockMovementID INTO @NewMovementIds
+VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), N'ISSUE', 0, @Qty, @UnitCost, N'ISSUE_VOUCHER', @IssueID, @Notes, @UserID, @IssueID, @LineID);
+SELECT TOP 1 ID FROM @NewMovementIds;";
                 Add(movement, "@ItemID", itemId);
                 Add(movement, "@BatchID", take.BatchId);
                 Add(movement, "@LocationID", locationId);

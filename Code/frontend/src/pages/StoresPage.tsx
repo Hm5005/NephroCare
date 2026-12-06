@@ -1,6 +1,7 @@
 import { CheckCircle2, Edit3, Plus, Printer, Trash2, Zap } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Notice, PageHeader, Panel, SectionRows, TabBar } from '../components/shared'
+import { CountsPanel, ReturnFromIssueDialog, StockAlertsPanel } from '../components/StockControl'
 import { api } from '../lib/api'
 import { escapeHtml } from '../lib/shared'
 import type { ApiRow, AuthState, DashboardDrilldown, OperationsLookups, StoreItemFilters, StoreItemForm } from '../types'
@@ -303,7 +304,7 @@ const emptyStoreItemForm: StoreItemForm = {
 }
 
 export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: { auth: AuthState; initialScreen?: DashboardDrilldown['storesScreen']; formOnly?: 'item' | 'supplier'; editId?: number | null }) {
-  const [screen, setScreen] = useState<'dashboard' | 'itemForm' | 'items' | 'suppliers' | 'receipts' | 'issues' | 'returns' | 'transfers' | 'adjustments' | 'disposals' | 'movements' | 'alerts' | 'reports' | 'audit'>(formOnly === 'item' ? 'itemForm' : formOnly === 'supplier' ? 'suppliers' : initialScreen ?? 'dashboard')
+  const [screen, setScreen] = useState<'dashboard' | 'itemForm' | 'items' | 'suppliers' | 'receipts' | 'issues' | 'returns' | 'transfers' | 'adjustments' | 'counts' | 'disposals' | 'movements' | 'alerts' | 'reports' | 'audit'>(formOnly === 'item' ? 'itemForm' : formOnly === 'supplier' ? 'suppliers' : initialScreen ?? 'dashboard')
   const [lookups, setLookups] = useState<OperationsLookups | null>(null)
   const [dashboard, setDashboard] = useState<Record<string, ApiRow[]> | null>(null)
   const [reports, setReports] = useState<Record<string, ApiRow[]> | null>(null)
@@ -362,6 +363,7 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
   })
   const [voucherItems, setVoucherItems] = useState<VoucherItemRow[]>([{ ...emptyVoucherItem }])
   const [message, setMessage] = useState('')
+  const [returnIssue, setReturnIssue] = useState<{ id: number; no: string } | null>(null)
   const [error, setError] = useState('')
 
   const buildItemQuery = (filters: StoreItemFilters) => {
@@ -436,7 +438,8 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
     ['issues', 'الصرف'],
     ['returns', 'المرتجعات'],
     ['transfers', 'التحويلات'],
-    ['adjustments', 'الجرد والتسوية'],
+    ['counts', 'الجرد'],
+    ['adjustments', 'سندات التسوية'],
     ['disposals', 'الإهلاك'],
     ['movements', 'حركة المخزون'],
     ['alerts', 'التنبيهات'],
@@ -450,7 +453,7 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
     { id: 'items', label: 'الأصناف', screens: ['items', 'suppliers'], show: canInventory },
     { id: 'in', label: 'وارد', screens: ['receipts', 'returns'], show: canInventory },
     { id: 'out', label: 'صادر', screens: ['issues', 'transfers', 'disposals'], show: canInventory },
-    { id: 'count', label: 'الجرد والتسويات', screens: ['adjustments'], show: canInventory },
+    { id: 'count', label: 'الجرد والتسويات', screens: ['counts', 'adjustments'], show: canInventory },
   ]
   const visibleStoreGroups = storeGroups.filter((group) => group.show)
   const activeStoreGroup = visibleStoreGroups.find((group) => (group.screens as string[]).includes(screen))
@@ -1779,9 +1782,16 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
                               </>
                             ) : (
                               String(r.issueStatus ?? '').toUpperCase() !== 'CANCELLED' && (
+                                <>
+                                {(auth.permissions.includes('INVENTORY.RETURN') || auth.permissions.includes('INVENTORY.MANAGE')) && (
+                                  <button type="button" onClick={() => setReturnIssue({ id, no: String(r.issueVoucherNo ?? id) })} className="rounded-xl border border-sky-300 bg-sky-50 px-2.5 py-1 text-xs font-black text-sky-800 hover:bg-sky-100 transition" title="إنشاء مرتجع من هذه الفاتورة">
+                                    مرتجع
+                                  </button>
+                                )}
                                 <button type="button" onClick={() => cancelIssue(id, String(r.issueVoucherNo ?? id))} className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-black text-slate-600 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 transition" title="إلغاء إذن الصرف">
                                   إلغاء
                                 </button>
+                                </>
                               )
                             )}
                           </div>
@@ -1808,7 +1818,8 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
       {screen === 'adjustments' && renderInventoryVoucherScreen('adjustments', 'الجرد والتسويات', 'تسجيل رصيد النظام والرصيد الفعلي، ثم اعتماد الفرق كحركة مخزنية مراقبة.', advancedInventory?.adjustments ?? [], 'stockAdjustmentVoucherID', 'adjustmentStatus')}
       {screen === 'disposals' && renderInventoryVoucherScreen('disposals', 'إهلاك الأصناف', 'إهلاك الأصناف المنتهية أو التالفة أو الملوثة مع خصم الرصيد بعد الاعتماد.', advancedInventory?.disposals ?? [], 'disposalVoucherID', 'disposalStatus')}
       {screen === 'movements' && <Panel><SectionRows title="حركة المخزون التفصيلية" rows={dashboard?.recentMovements ?? []} /></Panel>}
-      {screen === 'alerts' && <div className="grid gap-6 xl:grid-cols-2"><Panel><SectionRows title="أصناف حرجة أو نافدة" rows={dashboard?.items ?? []} /></Panel><Panel><SectionRows title="تشغيلات منتهية أو قاربت الانتهاء" rows={dashboard?.expiringBatches ?? []} /></Panel></div>}
+      {screen === 'alerts' && <StockAlertsPanel auth={auth} scope="stores" />}
+      {screen === 'counts' && <CountsPanel auth={auth} locations={lookups?.storeLocations ?? []} />}
       {screen === 'reports' && <Panel><SectionRows title="استهلاك المرضى" rows={reports?.patientConsumption ?? []} /><SectionRows title="تكلفة الجلسات" rows={reports?.sessionCosts ?? []} /><SectionRows title="استهلاك الأطباء" rows={reports?.doctorConsumption ?? []} /><SectionRows title="استهلاك الأجهزة" rows={reports?.machineConsumption ?? []} /><SectionRows title="أعلى الأصناف استهلاكًا" rows={reports?.topConsumedItems ?? []} /><SectionRows title="رصيد وتقييم المخزون" rows={reports?.stock ?? []} /></Panel>}
 
       {screen === 'audit' && (
@@ -1881,6 +1892,7 @@ export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: 
           </div>
         </Panel>
       )}
+      {returnIssue && <ReturnFromIssueDialog auth={auth} issueId={returnIssue.id} issueNo={returnIssue.no} onClose={() => setReturnIssue(null)} onDone={(text) => { setReturnIssue(null); setMessage(text); load().catch(() => undefined) }} />}
     </div>
   )
 }

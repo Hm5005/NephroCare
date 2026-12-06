@@ -1327,7 +1327,7 @@ INSERT INTO inventory.StockAdjustmentVouchers
 OUTPUT INSERTED.StockAdjustmentVoucherID
 VALUES (@No, @LocationID, @Type, SYSDATETIME(), N'DRAFT', @Notes, @UserID);",
                 ("@No", no), ("@LocationID", input.InventoryLocationId), ("@Type", input.VoucherType ?? "COUNT_DIFF"), ("@Notes", input.Notes), ("@UserID", UserId(ctx)));
-            foreach (var line in input.Items) await ExecAsync(conn, (SqlTransaction)tx, "INSERT INTO inventory.StockAdjustmentVoucherItems (StockAdjustmentVoucherID, InventoryItemID, InventoryBatchID, SystemQty, PhysicalQty, DifferenceQty, UnitCost, Notes) VALUES (@ID,@ItemID,@BatchID,@SystemQty,@PhysicalQty,@DifferenceQty,@Cost,@Notes)", ("@ID", id), ("@ItemID", line.InventoryItemId), ("@BatchID", line.InventoryBatchId), ("@SystemQty", line.SystemQty), ("@PhysicalQty", line.PhysicalQty), ("@DifferenceQty", line.PhysicalQty - line.SystemQty), ("@Cost", line.UnitCost), ("@Notes", line.Notes));
+            foreach (var line in input.Items) await ExecAsync(conn, (SqlTransaction)tx, "INSERT INTO inventory.StockAdjustmentVoucherItems (StockAdjustmentVoucherID, InventoryItemID, InventoryBatchID, SystemQty, PhysicalQty, UnitCost, Notes) VALUES (@ID,@ItemID,@BatchID,@SystemQty,@PhysicalQty,@Cost,@Notes)", ("@ID", id), ("@ItemID", line.InventoryItemId), ("@BatchID", line.InventoryBatchId), ("@SystemQty", line.SystemQty), ("@PhysicalQty", line.PhysicalQty), ("@Cost", line.UnitCost), ("@Notes", line.Notes));
             await tx.CommitAsync();
             return Results.Ok(new { success = true, message = "تم إنشاء تسوية مخزون كمسودة", data = new { voucherId = id, voucherNo = no } });
         }
@@ -1392,6 +1392,8 @@ WHERE i.ReturnVoucherID = @ID;", ("@ID", id));
             var status = await ScalarAsync<string?>(conn, (SqlTransaction)tx, "SELECT ReturnStatus FROM inventory.ReturnVouchers WHERE ReturnVoucherID=@ID", ("@ID", id));
             if (status is null) return Results.NotFound(new { success = false, message = "سند المرتجع غير موجود" });
             if (status != "DRAFT") return Bad("لا يمكن تعديل المرتجع إلا إذا كان مسودة");
+            if (await ScalarAsync<long?>(conn, (SqlTransaction)tx, "SELECT SourceIssueVoucherID FROM inventory.ReturnVouchers WHERE ReturnVoucherID=@ID", ("@ID", id)) is not null)
+                return Bad("هذا المرتجع منشأ من فاتورة صرف ولا تُعدل بنوده. احذفه وأنشئه من جديد من الفاتورة.");
 
             await ExecAsync(conn, (SqlTransaction)tx, @"
 UPDATE inventory.ReturnVouchers
@@ -1559,7 +1561,7 @@ WHERE StockAdjustmentVoucherID = @ID AND AdjustmentStatus = N'DRAFT';",
             await ExecAsync(conn, (SqlTransaction)tx, "DELETE FROM inventory.StockAdjustmentVoucherItems WHERE StockAdjustmentVoucherID = @ID;", ("@ID", id));
             foreach (var line in input.Items)
             {
-                await ExecAsync(conn, (SqlTransaction)tx, "INSERT INTO inventory.StockAdjustmentVoucherItems (StockAdjustmentVoucherID, InventoryItemID, InventoryBatchID, SystemQty, PhysicalQty, DifferenceQty, UnitCost, Notes) VALUES (@ID,@ItemID,@BatchID,@SystemQty,@PhysicalQty,@DifferenceQty,@Cost,@Notes)", ("@ID", id), ("@ItemID", line.InventoryItemId), ("@BatchID", line.InventoryBatchId), ("@SystemQty", line.SystemQty), ("@PhysicalQty", line.PhysicalQty), ("@DifferenceQty", line.PhysicalQty - line.SystemQty), ("@Cost", line.UnitCost), ("@Notes", line.Notes));
+                await ExecAsync(conn, (SqlTransaction)tx, "INSERT INTO inventory.StockAdjustmentVoucherItems (StockAdjustmentVoucherID, InventoryItemID, InventoryBatchID, SystemQty, PhysicalQty, UnitCost, Notes) VALUES (@ID,@ItemID,@BatchID,@SystemQty,@PhysicalQty,@Cost,@Notes)", ("@ID", id), ("@ItemID", line.InventoryItemId), ("@BatchID", line.InventoryBatchId), ("@SystemQty", line.SystemQty), ("@PhysicalQty", line.PhysicalQty), ("@Cost", line.UnitCost), ("@Notes", line.Notes));
             }
 
             await AuditWriter.WriteAsync(conn, ctx, "UPDATE_STOCK_ADJUSTMENT", "inventory.StockAdjustmentVouchers", id.ToString(), null, "Updated Adjustment #" + id, (SqlTransaction)tx);
@@ -1668,7 +1670,9 @@ WHERE DisposalVoucherID = @ID AND DisposalStatus = N'DRAFT';",
 
     private static async Task<IResult> ApproveReturnVoucherAsync(HttpContext ctx, Db db, long id, ApprovalInput input)
     {
-        if (!Can(ctx, "INVENTORY.RETURN", "INVENTORY.MANAGE")) return PermissionExtensions.ForbiddenArabic();
+        // The pharmacist approves returns into the pharmacy; every other store needs the stores return permission.
+        var storesReturn = Can(ctx, "INVENTORY.RETURN", "INVENTORY.MANAGE");
+        if (!storesReturn && !ctx.User.HasPermission("PHARMACY.MANAGE")) return PermissionExtensions.ForbiddenArabic();
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
@@ -1679,8 +1683,10 @@ WHERE DisposalVoucherID = @ID AND DisposalStatus = N'DRAFT';",
             if (Convert.ToString(header["returnStatus"]) == "APPROVED") return Bad("سند المرتجع معتمد مسبقا");
             if (Convert.ToString(header["returnStatus"]) != "DRAFT") return Bad("لا يمكن اعتماد سند مرتجع ملغى");
             var locationId = Convert.ToInt32(header["inventoryLocationID"]);
+            if (!storesReturn && locationId != await StockLedger.PharmacyLocationAsync(conn, (SqlTransaction)tx)) return PermissionExtensions.ForbiddenArabic();
             var isSupplierReturn = Convert.ToString(header["returnTypeCode"])?.Equals("SUPPLIER", StringComparison.OrdinalIgnoreCase) == true;
             if (isSupplierReturn && header["supplierID"] is null) return Bad("لا يمكن اعتماد مرتجع مورد بدون مورد. عدّل السند واختر المورد أولًا");
+            await StockControlEndpoints.EnsureReturnWithinIssueAsync(conn, (SqlTransaction)tx, id);
             var lines = await RowsAsync(conn, (SqlTransaction)tx, @"
 SELECT ReturnVoucherItemID, InventoryItemID, InventoryBatchID, Quantity, UnitCost, Notes
 FROM inventory.ReturnVoucherItems
@@ -2674,10 +2680,12 @@ WHERE InventoryItemID=@ItemID AND InventoryLocationID=@LocationID AND InventoryB
     private static async Task<long> InsertMovementAsync(SqlConnection conn, SqlTransaction tx, int itemId, long batchId, int locationId, string type, decimal qtyIn, decimal qtyOut, object? unitCost, string referenceType, long referenceId, object? notes, int userId)
     {
         return await ScalarAsync<long>(conn, tx, @"
+DECLARE @NewMovementIds TABLE (ID BIGINT);
 INSERT INTO inventory.StockMovements
 (InventoryItemID, InventoryBatchID, InventoryLocationID, MovementDate, MovementType, QuantityIn, QuantityOut, UnitCost, ReferenceType, ReferenceID, Notes, CreatedByUserID)
-OUTPUT INSERTED.StockMovementID
-VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), @Type, @QtyIn, @QtyOut, @UnitCost, @ReferenceType, @ReferenceID, @Notes, @UserID);",
+OUTPUT INSERTED.StockMovementID INTO @NewMovementIds
+VALUES (@ItemID, @BatchID, @LocationID, SYSDATETIME(), @Type, @QtyIn, @QtyOut, @UnitCost, @ReferenceType, @ReferenceID, @Notes, @UserID);
+SELECT TOP 1 ID FROM @NewMovementIds;",
             ("@ItemID", itemId), ("@BatchID", batchId), ("@LocationID", locationId), ("@Type", type), ("@QtyIn", qtyIn), ("@QtyOut", qtyOut), ("@UnitCost", unitCost), ("@ReferenceType", referenceType), ("@ReferenceID", referenceId), ("@Notes", notes), ("@UserID", userId));
     }
 
