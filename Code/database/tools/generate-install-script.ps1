@@ -15,7 +15,7 @@ param(
     [string] $User,
     [string] $Password,
     [switch] $WindowsAuth,
-    [string] $SchemaVersion = "036",
+    [string] $SchemaVersion = "037",
     [string] $OutFile
 )
 

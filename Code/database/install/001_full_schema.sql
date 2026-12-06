@@ -1,6 +1,6 @@
 ﻿/*
-  NephroCare - full database for a NEW installation (schema version 036).
-  Generated 2026-12-06 08:58 from [NephroCareSys] by database\tools\generate-install-script.ps1. Do not edit by hand.
+  NephroCare - full database for a NEW installation (schema version 037).
+  Generated 2026-12-06 16:25 from [NephroCareSys] by database\tools\generate-install-script.ps1. Do not edit by hand.
 
   How to use:
     1. Create an EMPTY database with the same collation, then run this script inside it:
@@ -2834,6 +2834,9 @@ CREATE TABLE [inventory].[IssueVouchers](
 	[CancelReason] [nvarchar](500) NULL,
 	[MedicationBagID] [bigint] NULL,
 	[TotalCost] [decimal](18, 4) NULL,
+	[ReceivedByName] [nvarchar](200) NULL,
+	[ReceiverRelationship] [nvarchar](100) NULL,
+	[PrescriptionRef] [nvarchar](100) NULL,
  CONSTRAINT [PK_IssueVouchers] PRIMARY KEY CLUSTERED 
 (
 	[IssueVoucherID] ASC
@@ -7806,6 +7809,8 @@ INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr]
 GO
 INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (290, N'LAB.RESULT.EDIT_APPROVED', N'تعديل نتيجة تحليل معتمدة', N'LAB', 1, N'Correct an approved lab result', N'UPDATE', NULL, 1, 645)
 GO
+INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (291, N'PHARMACY.DISPENSE', N'صرف دواء مباشر من الصيدلية بوصفة', N'PHARMACY', 1, N'Direct dispense from the pharmacy', N'CREATE', NULL, 1, 965)
+GO
 SET IDENTITY_INSERT [sec].[Permissions] OFF
 GO
 SET IDENTITY_INSERT [sec].[RolePermissions] ON 
@@ -8003,6 +8008,8 @@ INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VA
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (720, 1, 290)
 GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (721, 1, 291)
+GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (514, 2, 196)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (515, 2, 198)
@@ -8122,6 +8129,8 @@ GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (689, 5, 278)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (716, 5, 288)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (722, 5, 291)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (581, 6, 196)
 GO
@@ -8831,5 +8840,5 @@ ALTER TABLE [lab].[LabResults] ENABLE TRIGGER [trg_LabResults_PositiveInfectionS
 GO
 IF OBJECT_ID(N'app.SchemaVersion', N'U') IS NULL
     CREATE TABLE app.SchemaVersion (Version NVARCHAR(20) NOT NULL, AppliedAt DATETIME2 NOT NULL CONSTRAINT DF_SchemaVersion_AppliedAt DEFAULT (SYSDATETIME()), Note NVARCHAR(200) NULL);
-INSERT INTO app.SchemaVersion (Version, Note) VALUES (N'036', N'New installation from 001_full_schema.sql');
+INSERT INTO app.SchemaVersion (Version, Note) VALUES (N'037', N'New installation from 001_full_schema.sql');
 GO
