@@ -93,4 +93,10 @@ UPDATE [alert].[AlertRules] SET [MessageTemplateAr] = N'انخفاض ضغط ال
 UPDATE [alert].[AlertRules] SET [MessageTemplateAr] = N'انخفاض تشبع الأكسجين للمريض أثناء جلسة الغسيل.' WHERE [MessageTemplateAr] COLLATE Latin1_General_BIN = N'ط§ظ†ط®ظپط§ط¶ طھط´ط¨ط¹ ط§ظ„ط£ظƒط³ط¬ظٹظ† ظ„ظ„ظ…ط±ظٹط¶ ط£ط«ظ†ط§ط، ط¬ظ„ط³ط© ط§ظ„ط؛ط³ظٹظ„.' COLLATE Latin1_General_BIN;
 UPDATE [alert].[AlertRules] SET [MessageTemplateAr] = N'قيمة البوتاسيوم حرجة وتحتاج مراجعة طبية.' WHERE [MessageTemplateAr] COLLATE Latin1_General_BIN = N'ظ‚ظٹظ…ط© ط§ظ„ط¨ظˆطھط§ط³ظٹظˆظ… ط­ط±ط¬ط© ظˆطھط­طھط§ط¬ ظ…ط±ط§ط¬ط¹ط© ط·ط¨ظٹط©.' COLLATE Latin1_General_BIN;
 UPDATE [alert].[AlertRules] SET [MessageTemplateAr] = N'يوجد تعارض بين حالة العدوى والجهاز/الغرفة المحددة.' WHERE [MessageTemplateAr] COLLATE Latin1_General_BIN = N'ظٹظˆط¬ط¯ طھط¹ط§ط±ط¶ ط¨ظٹظ† ط­ط§ظ„ط© ط§ظ„ط¹ط¯ظˆظ‰ ظˆط§ظ„ط¬ظ‡ط§ط²/ط§ظ„ط؛ط±ظپط© ط§ظ„ظ…ط­ط¯ط¯ط©.' COLLATE Latin1_General_BIN;
+-- Values whose mis-decoded form has no typical marker characters (found by a cp1256 round-trip check).
+UPDATE [ref].[Genders] SET [GenderNameAr] = N'ذكر' WHERE [GenderNameAr] COLLATE Latin1_General_BIN = N'ط°ظƒط±' COLLATE Latin1_General_BIN;
+UPDATE [ref].[MaritalStatuses] SET [StatusNameAr] = N'أعزب' WHERE [StatusNameAr] COLLATE Latin1_General_BIN = N'ط£ط¹ط²ط¨' COLLATE Latin1_General_BIN;
+UPDATE [ref].[MedicalSpecialties] SET [SpecialtyNameAr] = N'أشعة' WHERE [SpecialtyNameAr] COLLATE Latin1_General_BIN = N'ط£ط´ط¹ط©' COLLATE Latin1_General_BIN;
+UPDATE [ref].[SessionOrderTypes] SET [OrderTypeNameAr] = N'أشعة' WHERE [OrderTypeNameAr] COLLATE Latin1_General_BIN = N'ط£ط´ط¹ط©' COLLATE Latin1_General_BIN;
+UPDATE [ref].[RadiologyExamTypes] SET [ExamNameAr] = N'أشعة صدر' WHERE [ExamNameAr] COLLATE Latin1_General_BIN = N'ط£ط´ط¹ط© طµط¯ط±' COLLATE Latin1_General_BIN;
 GO

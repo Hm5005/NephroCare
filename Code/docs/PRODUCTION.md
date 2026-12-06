@@ -34,6 +34,16 @@ powershell -ExecutionPolicy Bypass -File "D:\MySystems\NephroCare System\Code\de
 
 نفّذ أمر التثبيت نفسه مرة أخرى. السكربت يعيد البناء، ويوقف الخدمة، ويستبدل الملفات، ثم يشغّلها من جديد. تتوقف المنظومة أثناء ذلك قرابة دقيقة.
 
+### تطبيق ملفات الترقية على قاعدة البيانات
+
+ملفات `Code\database\migrations` مكتوبة بترميز UTF-8. طبّقها بالترتيب مع الخيار `-f 65001`، وإلا تُحفظ النصوص العربية داخل القاعدة مشوّهة، ومنها نصوص داخل التريجرات تتوقف بسببها بعض العمليات التلقائية:
+
+```powershell
+sqlcmd -S "HIESHAM0\SQL_SERVER2014" -E -d NephroCareSys -I -b -f 65001 -i "Code\database\migrations\036_fix_arabic_reference_texts.sql"
+```
+
+خذ نسخة احتياطية قبل التطبيق، ثم أعد توليد سكربت التثبيت الجديد بـ `database\tools\generate-install-script.ps1`.
+
 ## الإزالة
 
 ```powershell

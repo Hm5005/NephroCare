@@ -1,6 +1,6 @@
 ﻿/*
-  NephroCare - full database for a NEW installation (schema version 032).
-  Generated 2026-12-05 17:54 from [NephroCareSys] by database\tools\generate-install-script.ps1. Do not edit by hand.
+  NephroCare - full database for a NEW installation (schema version 036).
+  Generated 2026-12-06 08:58 from [NephroCareSys] by database\tools\generate-install-script.ps1. Do not edit by hand.
 
   How to use:
     1. Create an EMPTY database with the same collation, then run this script inside it:
@@ -2686,6 +2686,8 @@ CREATE TABLE [inventory].[InventoryCounts](
 	[ApprovedByUserID] [int] NULL,
 	[ApprovedAt] [datetime2](0) NULL,
 	[Notes] [nvarchar](1000) NULL,
+	[StockAdjustmentVoucherID] [bigint] NULL,
+	[CancelReason] [nvarchar](300) NULL,
  CONSTRAINT [PK_InventoryCounts] PRIMARY KEY CLUSTERED 
 (
 	[InventoryCountID] ASC
@@ -2696,6 +2698,13 @@ CREATE TABLE [inventory].[InventoryCounts](
 )WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, IGNORE_DUP_KEY = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
 ) ON [PRIMARY]
 
+GO
+CREATE UNIQUE NONCLUSTERED INDEX [UX_InventoryCounts_OneInProgress] ON [inventory].[InventoryCounts]
+(
+	[InventoryLocationID] ASC
+)
+WHERE ([CountStatus]=N'IN_PROGRESS')
+WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, SORT_IN_TEMPDB = OFF, IGNORE_DUP_KEY = OFF, DROP_EXISTING = OFF, ONLINE = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
 GO
 ALTER TABLE [inventory].[InventoryCounts] ADD  CONSTRAINT [DF_InventoryCounts_CountDate]  DEFAULT (sysdatetime()) FOR [CountDate]
 GO
@@ -2757,6 +2766,7 @@ CREATE TABLE [inventory].[InventoryLocations](
 	[DepartmentID] [int] NULL,
 	[IsPharmacy] [bit] NOT NULL,
 	[IsActive] [bit] NOT NULL,
+	[IsMainStore] [bit] NOT NULL,
  CONSTRAINT [PK_InventoryLocations] PRIMARY KEY CLUSTERED 
 (
 	[InventoryLocationID] ASC
@@ -2771,6 +2781,8 @@ GO
 ALTER TABLE [inventory].[InventoryLocations] ADD  CONSTRAINT [DF_InventoryLocations_IsPharmacy]  DEFAULT ((0)) FOR [IsPharmacy]
 GO
 ALTER TABLE [inventory].[InventoryLocations] ADD  CONSTRAINT [DF_InventoryLocations_IsActive]  DEFAULT ((1)) FOR [IsActive]
+GO
+ALTER TABLE [inventory].[InventoryLocations] ADD  CONSTRAINT [DF_InventoryLocations_IsMainStore]  DEFAULT ((0)) FOR [IsMainStore]
 GO
 SET ANSI_NULLS ON
 GO
@@ -2921,12 +2933,20 @@ CREATE TABLE [inventory].[ReturnVoucherItems](
 	[UnitCost] [decimal](18, 4) NULL,
 	[Notes] [nvarchar](500) NULL,
 	[StockMovementID] [bigint] NULL,
+	[SourceIssueVoucherItemID] [bigint] NULL,
 PRIMARY KEY CLUSTERED 
 (
 	[ReturnVoucherItemID] ASC
 )WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, IGNORE_DUP_KEY = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
 ) ON [PRIMARY]
 
+GO
+CREATE NONCLUSTERED INDEX [IX_ReturnVoucherItems_SourceIssueItem] ON [inventory].[ReturnVoucherItems]
+(
+	[SourceIssueVoucherItemID] ASC
+)
+WHERE ([SourceIssueVoucherItemID] IS NOT NULL)
+WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, SORT_IN_TEMPDB = OFF, DROP_EXISTING = OFF, ONLINE = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
 GO
 SET ANSI_NULLS ON
 GO
@@ -2949,6 +2969,7 @@ CREATE TABLE [inventory].[ReturnVouchers](
 	[CancelledByUserID] [int] NULL,
 	[CancelledAt] [datetime2](7) NULL,
 	[CancelReason] [nvarchar](500) NULL,
+	[SourceIssueVoucherID] [bigint] NULL,
 PRIMARY KEY CLUSTERED 
 (
 	[ReturnVoucherID] ASC
@@ -6082,6 +6103,11 @@ REFERENCES [inventory].[InventoryItems] ([InventoryItemID])
 GO
 ALTER TABLE [inventory].[InventoryCountItems] CHECK CONSTRAINT [FK_InventoryCountItems_Item]
 GO
+ALTER TABLE [inventory].[InventoryCounts]  WITH CHECK ADD  CONSTRAINT [FK_InventoryCounts_Adjustment] FOREIGN KEY([StockAdjustmentVoucherID])
+REFERENCES [inventory].[StockAdjustmentVouchers] ([StockAdjustmentVoucherID])
+GO
+ALTER TABLE [inventory].[InventoryCounts] CHECK CONSTRAINT [FK_InventoryCounts_Adjustment]
+GO
 ALTER TABLE [inventory].[InventoryCounts]  WITH CHECK ADD  CONSTRAINT [FK_InventoryCounts_Location] FOREIGN KEY([InventoryLocationID])
 REFERENCES [inventory].[InventoryLocations] ([InventoryLocationID])
 GO
@@ -6166,6 +6192,16 @@ ALTER TABLE [inventory].[PurchaseReceipts]  WITH CHECK ADD  CONSTRAINT [FK_Purch
 REFERENCES [inventory].[Suppliers] ([SupplierID])
 GO
 ALTER TABLE [inventory].[PurchaseReceipts] CHECK CONSTRAINT [FK_PurchaseReceipts_Supplier]
+GO
+ALTER TABLE [inventory].[ReturnVoucherItems]  WITH CHECK ADD  CONSTRAINT [FK_ReturnVoucherItems_SourceIssueItem] FOREIGN KEY([SourceIssueVoucherItemID])
+REFERENCES [inventory].[IssueVoucherItems] ([IssueVoucherItemID])
+GO
+ALTER TABLE [inventory].[ReturnVoucherItems] CHECK CONSTRAINT [FK_ReturnVoucherItems_SourceIssueItem]
+GO
+ALTER TABLE [inventory].[ReturnVouchers]  WITH CHECK ADD  CONSTRAINT [FK_ReturnVouchers_SourceIssue] FOREIGN KEY([SourceIssueVoucherID])
+REFERENCES [inventory].[IssueVouchers] ([IssueVoucherID])
+GO
+ALTER TABLE [inventory].[ReturnVouchers] CHECK CONSTRAINT [FK_ReturnVouchers_SourceIssue]
 GO
 ALTER TABLE [inventory].[StockMovements]  WITH CHECK ADD  CONSTRAINT [FK_StockMovements_Batch] FOREIGN KEY([InventoryBatchID])
 REFERENCES [inventory].[InventoryBatches] ([InventoryBatchID])
@@ -6876,13 +6912,13 @@ GO
 -- ===== Setup data =====
 EXEC sp_MSforeachtable 'ALTER TABLE ? NOCHECK CONSTRAINT ALL';
 GO
-INSERT [ref].[AlertSeverities] ([AlertSeverityID], [SeverityCode], [SeverityNameAr], [SeverityNameEn], [ColorHex], [SortOrder]) VALUES (1, N'INFO', N'ظ…ط¹ظ„ظˆظ…ط©', N'Info', N'#2563EB', 1)
+INSERT [ref].[AlertSeverities] ([AlertSeverityID], [SeverityCode], [SeverityNameAr], [SeverityNameEn], [ColorHex], [SortOrder]) VALUES (1, N'INFO', N'معلومة', N'Info', N'#2563EB', 1)
 GO
-INSERT [ref].[AlertSeverities] ([AlertSeverityID], [SeverityCode], [SeverityNameAr], [SeverityNameEn], [ColorHex], [SortOrder]) VALUES (2, N'WARNING', N'طھظ†ط¨ظٹظ‡', N'Warning', N'#F59E0B', 2)
+INSERT [ref].[AlertSeverities] ([AlertSeverityID], [SeverityCode], [SeverityNameAr], [SeverityNameEn], [ColorHex], [SortOrder]) VALUES (2, N'WARNING', N'تنبيه', N'Warning', N'#F59E0B', 2)
 GO
-INSERT [ref].[AlertSeverities] ([AlertSeverityID], [SeverityCode], [SeverityNameAr], [SeverityNameEn], [ColorHex], [SortOrder]) VALUES (3, N'CRITICAL', N'ط­ط±ط¬', N'Critical', N'#EF4444', 3)
+INSERT [ref].[AlertSeverities] ([AlertSeverityID], [SeverityCode], [SeverityNameAr], [SeverityNameEn], [ColorHex], [SortOrder]) VALUES (3, N'CRITICAL', N'حرج', N'Critical', N'#EF4444', 3)
 GO
-INSERT [ref].[AlertSeverities] ([AlertSeverityID], [SeverityCode], [SeverityNameAr], [SeverityNameEn], [ColorHex], [SortOrder]) VALUES (4, N'EMERGENCY', N'ط·ط§ط±ط¦', N'Emergency', N'#7F1D1D', 4)
+INSERT [ref].[AlertSeverities] ([AlertSeverityID], [SeverityCode], [SeverityNameAr], [SeverityNameEn], [ColorHex], [SortOrder]) VALUES (4, N'EMERGENCY', N'طارئ', N'Emergency', N'#7F1D1D', 4)
 GO
 SET IDENTITY_INSERT [ref].[BloodGroups] ON 
 
@@ -6966,25 +7002,25 @@ GO
 SET IDENTITY_INSERT [ref].[DocumentTypes] ON 
 
 GO
-INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (1, N'MEDICAL_REPORT', N'طھظ‚ط±ظٹط± ط·ط¨ظٹ', N'Medical Report', 1, 0, 1)
+INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (1, N'MEDICAL_REPORT', N'تقرير طبي', N'Medical Report', 1, 0, 1)
 GO
-INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (2, N'LAB_REPORT', N'طھظ‚ط±ظٹط± ظ…ط¹ظ…ظ„', N'Lab Report', 1, 0, 1)
+INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (2, N'LAB_REPORT', N'تقرير معمل', N'Lab Report', 1, 0, 1)
 GO
-INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (3, N'RADIOLOGY_REPORT', N'طھظ‚ط±ظٹط± ط£ط´ط¹ط©', N'Radiology Report', 1, 0, 1)
+INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (3, N'RADIOLOGY_REPORT', N'تقرير أشعة', N'Radiology Report', 1, 0, 1)
 GO
-INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (4, N'CONSENT', N'ظ…ظˆط§ظپظ‚ط© ظ‚ط§ظ†ظˆظ†ظٹط©', N'Consent', 0, 1, 1)
+INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (4, N'CONSENT', N'موافقة قانونية', N'Consent', 0, 1, 1)
 GO
-INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (5, N'IDENTITY', N'ط¥ط«ط¨ط§طھ ظ‡ظˆظٹط©', N'Identity Document', 0, 1, 1)
+INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (5, N'IDENTITY', N'إثبات هوية', N'Identity Document', 0, 1, 1)
 GO
-INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (6, N'REFERRAL', N'طھط­ظˆظٹظ„ ط·ط¨ظٹ', N'Referral', 1, 0, 1)
+INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (6, N'REFERRAL', N'تحويل طبي', N'Referral', 1, 0, 1)
 GO
-INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (7, N'OTHER', N'ط£ط®ط±ظ‰', N'Other', 0, 0, 1)
+INSERT [ref].[DocumentTypes] ([DocumentTypeID], [DocumentTypeCode], [DocumentTypeNameAr], [DocumentTypeNameEn], [IsMedical], [IsLegal], [IsActive]) VALUES (7, N'OTHER', N'أخرى', N'Other', 0, 0, 1)
 GO
 SET IDENTITY_INSERT [ref].[DocumentTypes] OFF
 GO
-INSERT [ref].[Genders] ([GenderID], [GenderCode], [GenderNameAr], [GenderNameEn], [IsActive]) VALUES (1, N'MALE', N'ط°ظƒط±', N'Male', 1)
+INSERT [ref].[Genders] ([GenderID], [GenderCode], [GenderNameAr], [GenderNameEn], [IsActive]) VALUES (1, N'MALE', N'ذكر', N'Male', 1)
 GO
-INSERT [ref].[Genders] ([GenderID], [GenderCode], [GenderNameAr], [GenderNameEn], [IsActive]) VALUES (2, N'FEMALE', N'ط£ظ†ط«ظ‰', N'Female', 1)
+INSERT [ref].[Genders] ([GenderID], [GenderCode], [GenderNameAr], [GenderNameEn], [IsActive]) VALUES (2, N'FEMALE', N'أنثى', N'Female', 1)
 GO
 INSERT [ref].[InfectionTypes] ([InfectionTypeID], [InfectionCode], [InfectionNameAr], [InfectionNameEn], [ColorHex], [RequiresIsolation], [IsActive]) VALUES (1, N'NEGATIVE', N'سلبي', N'Negative', N'#22C55E', 0, 1)
 GO
@@ -7005,19 +7041,19 @@ INSERT [ref].[InventoryItemCategories] ([ItemCategoryID], [CategoryCode], [Categ
 GO
 SET IDENTITY_INSERT [ref].[InventoryItemCategories] OFF
 GO
-INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (1, N'REQUESTED', N'ظ…ط·ظ„ظˆط¨ط©', N'Requested', 0, 1)
+INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (1, N'REQUESTED', N'مطلوبة', N'Requested', 0, 1)
 GO
-INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (2, N'COLLECTED', N'طھظ… ط£ط®ط° ط§ظ„ط¹ظٹظ†ط©', N'Collected', 0, 2)
+INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (2, N'COLLECTED', N'تم أخذ العينة', N'Collected', 0, 2)
 GO
-INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (3, N'SENT_TO_LAB', N'ظ…ط±ط³ظ„ط© ظ„ظ„ظ…ط¹ظ…ظ„', N'Sent to Lab', 0, 3)
+INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (3, N'SENT_TO_LAB', N'مرسلة للمعمل', N'Sent to Lab', 0, 3)
 GO
-INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (4, N'RECEIVED_BY_LAB', N'ط§ط³طھظ„ظ…ظ‡ط§ ط§ظ„ظ…ط¹ظ…ظ„', N'Received by Lab', 0, 4)
+INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (4, N'RECEIVED_BY_LAB', N'استلمها المعمل', N'Received by Lab', 0, 4)
 GO
-INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (5, N'REJECTED', N'ظ…ط±ظپظˆط¶ط©', N'Rejected', 1, 5)
+INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (5, N'REJECTED', N'مرفوضة', N'Rejected', 1, 5)
 GO
-INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (6, N'RESULTED', N'طھظ… ط¥ط¯ط®ط§ظ„ ط§ظ„ظ†طھط§ط¦ط¬', N'Resulted', 1, 6)
+INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (6, N'RESULTED', N'تم إدخال النتائج', N'Resulted', 1, 6)
 GO
-INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (7, N'CANCELLED', N'ظ…ظ„ط؛ط§ط©', N'Cancelled', 1, 7)
+INSERT [ref].[LabSampleStatuses] ([SampleStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (7, N'CANCELLED', N'ملغاة', N'Cancelled', 1, 7)
 GO
 SET IDENTITY_INSERT [ref].[LabTestCategories] ON 
 
@@ -7286,40 +7322,40 @@ INSERT [ref].[LabTests] ([LabTestID], [LabTestCategoryID], [TestCode], [TestName
 GO
 SET IDENTITY_INSERT [ref].[LabTests] OFF
 GO
-INSERT [ref].[MaritalStatuses] ([MaritalStatusID], [StatusNameAr], [StatusNameEn], [IsActive]) VALUES (1, N'ط£ط¹ط²ط¨', N'Single', 1)
+INSERT [ref].[MaritalStatuses] ([MaritalStatusID], [StatusNameAr], [StatusNameEn], [IsActive]) VALUES (1, N'أعزب', N'Single', 1)
 GO
-INSERT [ref].[MaritalStatuses] ([MaritalStatusID], [StatusNameAr], [StatusNameEn], [IsActive]) VALUES (2, N'ظ…طھط²ظˆط¬', N'Married', 1)
+INSERT [ref].[MaritalStatuses] ([MaritalStatusID], [StatusNameAr], [StatusNameEn], [IsActive]) VALUES (2, N'متزوج', N'Married', 1)
 GO
-INSERT [ref].[MaritalStatuses] ([MaritalStatusID], [StatusNameAr], [StatusNameEn], [IsActive]) VALUES (3, N'ظ…ط·ظ„ظ‚', N'Divorced', 1)
+INSERT [ref].[MaritalStatuses] ([MaritalStatusID], [StatusNameAr], [StatusNameEn], [IsActive]) VALUES (3, N'مطلق', N'Divorced', 1)
 GO
-INSERT [ref].[MaritalStatuses] ([MaritalStatusID], [StatusNameAr], [StatusNameEn], [IsActive]) VALUES (4, N'ط£ط±ظ…ظ„', N'Widowed', 1)
+INSERT [ref].[MaritalStatuses] ([MaritalStatusID], [StatusNameAr], [StatusNameEn], [IsActive]) VALUES (4, N'أرمل', N'Widowed', 1)
 GO
 SET IDENTITY_INSERT [ref].[MedicalSpecialties] ON 
 
 GO
-INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (1, N'NEPHROLOGY', N'ط£ظ…ط±ط§ط¶ ط§ظ„ظƒظ„ظ‰', N'Nephrology', 1)
+INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (1, N'NEPHROLOGY', N'أمراض الكلى', N'Nephrology', 1)
 GO
-INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (2, N'DIALYSIS', N'ط§ظ„ط؛ط³ظٹظ„ ط§ظ„ظƒظ„ظˆظٹ', N'Dialysis', 1)
+INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (2, N'DIALYSIS', N'الغسيل الكلوي', N'Dialysis', 1)
 GO
-INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (3, N'INTERNAL_MEDICINE', N'ط¨ط§ط·ظ†ط©', N'Internal Medicine', 1)
+INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (3, N'INTERNAL_MEDICINE', N'باطنة', N'Internal Medicine', 1)
 GO
-INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (4, N'CARDIOLOGY', N'ظ‚ظ„ط¨', N'Cardiology', 1)
+INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (4, N'CARDIOLOGY', N'قلب', N'Cardiology', 1)
 GO
-INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (5, N'INFECTIOUS_DISEASE', N'ط£ظ…ط±ط§ط¶ ظ…ط¹ط¯ظٹط©', N'Infectious Disease', 1)
+INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (5, N'INFECTIOUS_DISEASE', N'أمراض معدية', N'Infectious Disease', 1)
 GO
-INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (6, N'RADIOLOGY', N'ط£ط´ط¹ط©', N'Radiology', 1)
+INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (6, N'RADIOLOGY', N'أشعة', N'Radiology', 1)
 GO
-INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (7, N'LAB_MEDICINE', N'ط·ط¨ ط§ظ„ظ…ط®طھط¨ط±ط§طھ', N'Laboratory Medicine', 1)
+INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (7, N'LAB_MEDICINE', N'طب المختبرات', N'Laboratory Medicine', 1)
 GO
-INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (8, N'OTHER', N'ط£ط®ط±ظ‰', N'Other', 1)
+INSERT [ref].[MedicalSpecialties] ([MedicalSpecialtyID], [SpecialtyCode], [SpecialtyNameAr], [SpecialtyNameEn], [IsActive]) VALUES (8, N'OTHER', N'أخرى', N'Other', 1)
 GO
 SET IDENTITY_INSERT [ref].[MedicalSpecialties] OFF
 GO
 INSERT [ref].[MedicationBagStatuses] ([MedicationBagStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (1, N'DRAFT', N'قيد التجهيز', N'Draft', 0, 1)
 GO
-INSERT [ref].[MedicationBagStatuses] ([MedicationBagStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (2, N'APPROVED', N'ظ…ط¹طھظ…ط¯ط© ظ…ظ† ط§ظ„ط·ط¨ظٹط¨', N'Approved', 0, 2)
+INSERT [ref].[MedicationBagStatuses] ([MedicationBagStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (2, N'APPROVED', N'معتمدة من الطبيب', N'Approved', 0, 2)
 GO
-INSERT [ref].[MedicationBagStatuses] ([MedicationBagStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (3, N'PREPARED', N'طھظ… طھط¬ظ‡ظٹط²ظ‡ط§', N'Prepared', 0, 3)
+INSERT [ref].[MedicationBagStatuses] ([MedicationBagStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (3, N'PREPARED', N'تم تجهيزها', N'Prepared', 0, 3)
 GO
 INSERT [ref].[MedicationBagStatuses] ([MedicationBagStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (4, N'DISPENSED', N'تم التسليم', N'Dispensed', 1, 4)
 GO
@@ -7386,46 +7422,46 @@ GO
 SET IDENTITY_INSERT [ref].[RadiologyExamCategories] ON 
 
 GO
-INSERT [ref].[RadiologyExamCategories] ([RadiologyExamCategoryID], [CategoryCode], [CategoryNameAr], [CategoryNameEn], [SortOrder], [IsActive]) VALUES (1, N'XRAY', N'ط§ظ„ط£ط´ط¹ط© ط§ظ„ط³ظٹظ†ظٹط©', N'X-Ray', 1, 1)
+INSERT [ref].[RadiologyExamCategories] ([RadiologyExamCategoryID], [CategoryCode], [CategoryNameAr], [CategoryNameEn], [SortOrder], [IsActive]) VALUES (1, N'XRAY', N'الأشعة السينية', N'X-Ray', 1, 1)
 GO
-INSERT [ref].[RadiologyExamCategories] ([RadiologyExamCategoryID], [CategoryCode], [CategoryNameAr], [CategoryNameEn], [SortOrder], [IsActive]) VALUES (2, N'ULTRASOUND', N'ط§ظ„ظ…ظˆط¬ط§طھ ظپظˆظ‚ ط§ظ„طµظˆطھظٹط©', N'Ultrasound', 2, 1)
+INSERT [ref].[RadiologyExamCategories] ([RadiologyExamCategoryID], [CategoryCode], [CategoryNameAr], [CategoryNameEn], [SortOrder], [IsActive]) VALUES (2, N'ULTRASOUND', N'الموجات فوق الصوتية', N'Ultrasound', 2, 1)
 GO
-INSERT [ref].[RadiologyExamCategories] ([RadiologyExamCategoryID], [CategoryCode], [CategoryNameAr], [CategoryNameEn], [SortOrder], [IsActive]) VALUES (3, N'ECHO', N'ط§ظ„ط¥ظٹظƒظˆ', N'Echo', 3, 1)
+INSERT [ref].[RadiologyExamCategories] ([RadiologyExamCategoryID], [CategoryCode], [CategoryNameAr], [CategoryNameEn], [SortOrder], [IsActive]) VALUES (3, N'ECHO', N'الإيكو', N'Echo', 3, 1)
 GO
-INSERT [ref].[RadiologyExamCategories] ([RadiologyExamCategoryID], [CategoryCode], [CategoryNameAr], [CategoryNameEn], [SortOrder], [IsActive]) VALUES (4, N'ECG', N'طھط®ط·ظٹط· ط§ظ„ظ‚ظ„ط¨', N'ECG', 4, 1)
+INSERT [ref].[RadiologyExamCategories] ([RadiologyExamCategoryID], [CategoryCode], [CategoryNameAr], [CategoryNameEn], [SortOrder], [IsActive]) VALUES (4, N'ECG', N'تخطيط القلب', N'ECG', 4, 1)
 GO
-INSERT [ref].[RadiologyExamCategories] ([RadiologyExamCategoryID], [CategoryCode], [CategoryNameAr], [CategoryNameEn], [SortOrder], [IsActive]) VALUES (5, N'OTHER', N'ط£ط®ط±ظ‰', N'Other', 99, 1)
+INSERT [ref].[RadiologyExamCategories] ([RadiologyExamCategoryID], [CategoryCode], [CategoryNameAr], [CategoryNameEn], [SortOrder], [IsActive]) VALUES (5, N'OTHER', N'أخرى', N'Other', 99, 1)
 GO
 SET IDENTITY_INSERT [ref].[RadiologyExamCategories] OFF
 GO
 SET IDENTITY_INSERT [ref].[RadiologyExamTypes] ON 
 
 GO
-INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (1, 1, N'XRAY_CHEST', N'ط£ط´ط¹ط© طµط¯ط±', N'Chest X-Ray', 1)
+INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (1, 1, N'XRAY_CHEST', N'أشعة صدر', N'Chest X-Ray', 1)
 GO
-INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (2, 1, N'XRAY_ABDOMEN', N'ط£ط´ط¹ط© ط¨ط·ظ†', N'Abdomen X-Ray', 1)
+INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (2, 1, N'XRAY_ABDOMEN', N'أشعة بطن', N'Abdomen X-Ray', 1)
 GO
-INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (3, 2, N'US_ABDOMEN', N'ط³ظˆظ†ط§ط± ط¨ط·ظ†', N'Abdominal Ultrasound', 1)
+INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (3, 2, N'US_ABDOMEN', N'سونار بطن', N'Abdominal Ultrasound', 1)
 GO
-INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (4, 2, N'US_KIDNEY', N'ط³ظˆظ†ط§ط± ظƒظ„ظ‰', N'Kidney Ultrasound', 1)
+INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (4, 2, N'US_KIDNEY', N'سونار كلى', N'Kidney Ultrasound', 1)
 GO
-INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (5, 3, N'ECHO_HEART', N'ط¥ظٹظƒظˆ ط§ظ„ظ‚ظ„ط¨', N'Echocardiography', 1)
+INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (5, 3, N'ECHO_HEART', N'إيكو القلب', N'Echocardiography', 1)
 GO
-INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (6, 4, N'ECG_12_LEAD', N'طھط®ط·ظٹط· ظ‚ظ„ط¨', N'12 Lead ECG', 1)
+INSERT [ref].[RadiologyExamTypes] ([RadiologyExamTypeID], [RadiologyExamCategoryID], [ExamCode], [ExamNameAr], [ExamNameEn], [IsActive]) VALUES (6, 4, N'ECG_12_LEAD', N'تخطيط قلب', N'12 Lead ECG', 1)
 GO
 SET IDENTITY_INSERT [ref].[RadiologyExamTypes] OFF
 GO
-INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (1, N'DRAFT', N'ظ…ط³ظˆط¯ط©', N'Draft', 0, 1)
+INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (1, N'DRAFT', N'مسودة', N'Draft', 0, 1)
 GO
-INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (2, N'SENT', N'ظ…ط±ط³ظ„', N'Sent', 0, 2)
+INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (2, N'SENT', N'مرسل', N'Sent', 0, 2)
 GO
-INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (3, N'ACCEPTED', N'ظ…ظ‚ط¨ظˆظ„', N'Accepted', 0, 3)
+INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (3, N'ACCEPTED', N'مقبول', N'Accepted', 0, 3)
 GO
-INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (4, N'REJECTED', N'ظ…ط±ظپظˆط¶', N'Rejected', 1, 4)
+INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (4, N'REJECTED', N'مرفوض', N'Rejected', 1, 4)
 GO
-INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (5, N'COMPLETED', N'ظ…ظƒطھظ…ظ„', N'Completed', 1, 5)
+INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (5, N'COMPLETED', N'مكتمل', N'Completed', 1, 5)
 GO
-INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (6, N'CANCELLED', N'ظ…ظ„ط؛ظ‰', N'Cancelled', 1, 6)
+INSERT [ref].[ReferralStatuses] ([ReferralStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (6, N'CANCELLED', N'ملغى', N'Cancelled', 1, 6)
 GO
 INSERT [ref].[SalaryTypes] ([SalaryTypeID], [SalaryCode], [SalaryNameAr], [SalaryNameEn], [IsActive]) VALUES (1, N'FIXED', N'مرتب ثابت', N'Fixed Salary', 1)
 GO
@@ -7470,25 +7506,25 @@ INSERT [ref].[SessionComplicationTypes] ([SessionComplicationTypeID], [Complicat
 GO
 SET IDENTITY_INSERT [ref].[SessionComplicationTypes] OFF
 GO
-INSERT [ref].[SessionOrderStatuses] ([SessionOrderStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (1, N'REQUESTED', N'ظ…ط·ظ„ظˆط¨', N'Requested', 0, 1)
+INSERT [ref].[SessionOrderStatuses] ([SessionOrderStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (1, N'REQUESTED', N'مطلوب', N'Requested', 0, 1)
 GO
-INSERT [ref].[SessionOrderStatuses] ([SessionOrderStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (2, N'IN_PROGRESS', N'ظ‚ظٹط¯ ط§ظ„طھظ†ظپظٹط°', N'In Progress', 0, 2)
+INSERT [ref].[SessionOrderStatuses] ([SessionOrderStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (2, N'IN_PROGRESS', N'قيد التنفيذ', N'In Progress', 0, 2)
 GO
-INSERT [ref].[SessionOrderStatuses] ([SessionOrderStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (3, N'COMPLETED', N'ظ…ظƒطھظ…ظ„', N'Completed', 1, 3)
+INSERT [ref].[SessionOrderStatuses] ([SessionOrderStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (3, N'COMPLETED', N'مكتمل', N'Completed', 1, 3)
 GO
-INSERT [ref].[SessionOrderStatuses] ([SessionOrderStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (4, N'CANCELLED', N'ظ…ظ„ط؛ظ‰', N'Cancelled', 1, 4)
+INSERT [ref].[SessionOrderStatuses] ([SessionOrderStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (4, N'CANCELLED', N'ملغى', N'Cancelled', 1, 4)
 GO
-INSERT [ref].[SessionOrderStatuses] ([SessionOrderStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (5, N'REJECTED', N'ظ…ط±ظپظˆط¶', N'Rejected', 1, 5)
+INSERT [ref].[SessionOrderStatuses] ([SessionOrderStatusID], [StatusCode], [StatusNameAr], [StatusNameEn], [IsFinal], [SortOrder]) VALUES (5, N'REJECTED', N'مرفوض', N'Rejected', 1, 5)
 GO
-INSERT [ref].[SessionOrderTypes] ([SessionOrderTypeID], [OrderTypeCode], [OrderTypeNameAr], [OrderTypeNameEn], [IsActive]) VALUES (1, N'LAB', N'طھط­ط§ظ„ظٹظ„', N'Laboratory', 1)
+INSERT [ref].[SessionOrderTypes] ([SessionOrderTypeID], [OrderTypeCode], [OrderTypeNameAr], [OrderTypeNameEn], [IsActive]) VALUES (1, N'LAB', N'تحاليل', N'Laboratory', 1)
 GO
-INSERT [ref].[SessionOrderTypes] ([SessionOrderTypeID], [OrderTypeCode], [OrderTypeNameAr], [OrderTypeNameEn], [IsActive]) VALUES (2, N'RADIOLOGY', N'ط£ط´ط¹ط©', N'Radiology', 1)
+INSERT [ref].[SessionOrderTypes] ([SessionOrderTypeID], [OrderTypeCode], [OrderTypeNameAr], [OrderTypeNameEn], [IsActive]) VALUES (2, N'RADIOLOGY', N'أشعة', N'Radiology', 1)
 GO
-INSERT [ref].[SessionOrderTypes] ([SessionOrderTypeID], [OrderTypeCode], [OrderTypeNameAr], [OrderTypeNameEn], [IsActive]) VALUES (3, N'MEDICATION', N'ط¯ظˆط§ط، ط£ط«ظ†ط§ط، ط§ظ„ط¬ظ„ط³ط©', N'Session Medication', 1)
+INSERT [ref].[SessionOrderTypes] ([SessionOrderTypeID], [OrderTypeCode], [OrderTypeNameAr], [OrderTypeNameEn], [IsActive]) VALUES (3, N'MEDICATION', N'دواء أثناء الجلسة', N'Session Medication', 1)
 GO
-INSERT [ref].[SessionOrderTypes] ([SessionOrderTypeID], [OrderTypeCode], [OrderTypeNameAr], [OrderTypeNameEn], [IsActive]) VALUES (4, N'PROCEDURE', N'ط¥ط¬ط±ط§ط، ط·ط¨ظٹ', N'Procedure', 1)
+INSERT [ref].[SessionOrderTypes] ([SessionOrderTypeID], [OrderTypeCode], [OrderTypeNameAr], [OrderTypeNameEn], [IsActive]) VALUES (4, N'PROCEDURE', N'إجراء طبي', N'Procedure', 1)
 GO
-INSERT [ref].[SessionOrderTypes] ([SessionOrderTypeID], [OrderTypeCode], [OrderTypeNameAr], [OrderTypeNameEn], [IsActive]) VALUES (5, N'OTHER', N'ط£ط®ط±ظ‰', N'Other', 1)
+INSERT [ref].[SessionOrderTypes] ([SessionOrderTypeID], [OrderTypeCode], [OrderTypeNameAr], [OrderTypeNameEn], [IsActive]) VALUES (5, N'OTHER', N'أخرى', N'Other', 1)
 GO
 SET IDENTITY_INSERT [ref].[ShiftTypes] ON 
 
@@ -7522,27 +7558,27 @@ GO
 SET IDENTITY_INSERT [ref].[UnitsOfMeasure] ON 
 
 GO
-INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (1, N'mg', N'ظ…ظ„ط¬ظ…', N'mg', 1)
+INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (1, N'mg', N'ملجم', N'mg', 1)
 GO
-INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (2, N'g', N'ط¬ط±ط§ظ…', N'g', 1)
+INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (2, N'g', N'جرام', N'g', 1)
 GO
-INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (3, N'ml', N'ظ…ظ„', N'ml', 1)
+INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (3, N'ml', N'مل', N'ml', 1)
 GO
-INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (4, N'L', N'ظ„طھط±', N'L', 1)
+INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (4, N'L', N'لتر', N'L', 1)
 GO
-INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (5, N'IU', N'ظˆط­ط¯ط© ط¯ظˆظ„ظٹط©', N'IU', 1)
+INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (5, N'IU', N'وحدة دولية', N'IU', 1)
 GO
-INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (6, N'tab', N'ظ‚ط±طµ', N'Tablet', 1)
+INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (6, N'tab', N'قرص', N'Tablet', 1)
 GO
-INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (7, N'vial', N'ظپظٹط§ظ„', N'Vial', 1)
+INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (7, N'vial', N'فيال', N'Vial', 1)
 GO
-INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (8, N'pcs', N'ظ‚ط·ط¹ط©', N'Pieces', 1)
+INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (8, N'pcs', N'قطعة', N'Pieces', 1)
 GO
-INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (9, N'mmol/L', N'ظ…ظ„ظٹظ…ظˆظ„/ظ„طھط±', N'mmol/L', 1)
+INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (9, N'mmol/L', N'مليمول/لتر', N'mmol/L', 1)
 GO
-INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (10, N'mg/dL', N'ظ…ظ„ط¬ظ…/ط¯ظٹط³ظٹظ„طھط±', N'mg/dL', 1)
+INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (10, N'mg/dL', N'ملجم/ديسيلتر', N'mg/dL', 1)
 GO
-INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (11, N'g/dL', N'ط¬ط±ط§ظ…/ط¯ظٹط³ظٹظ„طھط±', N'g/dL', 1)
+INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (11, N'g/dL', N'جرام/ديسيلتر', N'g/dL', 1)
 GO
 INSERT [ref].[UnitsOfMeasure] ([UnitID], [UnitCode], [UnitNameAr], [UnitNameEn], [IsActive]) VALUES (12, N'U/L', N'وحدة/لتر', N'Units per litre', 1)
 GO
@@ -7680,9 +7716,9 @@ INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr]
 GO
 INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (245, N'INVENTORY.ISSUES', N'فواتير صرف المخزون', N'INVENTORY', 1, N'Inventory issue vouchers', N'CREATE', N'إدارة فواتير الصرف والخصم من المخزون.', 1, 530)
 GO
-INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (246, N'INVENTORY.COUNT', N'ط¥ط¯ط§ط±ط© ط§ظ„ط¬ط±ط¯ ظˆط§ظ„طھط³ظˆظٹط§طھ', N'INVENTORY', 1, N'Inventory count and adjustments', N'MANAGE', N'ط¥ظ†ط´ط§ط، ظˆط§ط¹طھظ…ط§ط¯ ط§ظ„ط¬ط±ط¯ ظˆط§ظ„طھط³ظˆظٹط§طھ ط§ظ„ظ…ط®ط²ظ†ظٹط©.', 1, 540)
+INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (246, N'INVENTORY.COUNT', N'إدارة الجرد والتسويات', N'INVENTORY', 1, N'Inventory count and adjustments', N'MANAGE', N'إنشاء واعتماد الجرد والتسويات المخزنية.', 1, 540)
 GO
-INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (247, N'INVENTORY.REPORTS', N'طھظ‚ط§ط±ظٹط± ط§ظ„ظ…ط®ط²ظˆظ† ظˆط§ظ„طھظƒط§ظ„ظٹظپ', N'INVENTORY', 1, N'Inventory and costing reports', N'VIEW', N'طھظ‚ط§ط±ظٹط± ط§ط³طھظ‡ظ„ط§ظƒ ط§ظ„ظ…ط±ط¶ظ‰ ظˆط§ظ„ط¬ظ„ط³ط§طھ ظˆط§ظ„ط£ط·ط¨ط§ط، ظˆط§ظ„ط£ط¬ظ‡ط²ط©.', 0, 550)
+INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (247, N'INVENTORY.REPORTS', N'تقارير المخزون والتكاليف', N'INVENTORY', 1, N'Inventory and costing reports', N'VIEW', N'تقارير استهلاك المرضى والجلسات والأطباء والأجهزة.', 0, 550)
 GO
 INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (248, N'INVENTORY.ITEM.CREATE', N'إضافة صنف', N'INVENTORY', 1, N'INVENTORY.ITEM.CREATE', N'CREATE', N'إضافة صنف', 1, 551)
 GO
@@ -7762,7 +7798,13 @@ INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr]
 GO
 INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (286, N'SYSTEM.DR', N'إدارة خطة النسخ والاستعادة', N'SYSTEM', 1, N'SYSTEM.DR', N'MANAGE', N'إدارة خطة النسخ والاستعادة', 1, 900)
 GO
-INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (287, N'SESSION.NURSING', N'طھط³ط¬ظٹظ„ ظ‚ط±ط§ط،ط§طھ ط§ظ„طھظ…ط±ظٹط¶ ط£ط«ظ†ط§ط، ط§ظ„ط¬ظ„ط³ط©', N'SESSION', 1, N'Record nursing dialysis readings', N'CREATE', NULL, 1, 35)
+INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (287, N'SESSION.NURSING', N'تسجيل قراءات التمريض أثناء الجلسة', N'SESSION', 1, N'Record nursing dialysis readings', N'CREATE', NULL, 1, 35)
+GO
+INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (288, N'PHARMACY.REQUEST', N'طلب تحميل أدوية من المخزن للصيدلية', N'PHARMACY', 1, N'Request stock from the main store', N'CREATE', NULL, 1, 960)
+GO
+INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (289, N'LAB.RESULT.APPROVE', N'اعتماد نتائج التحاليل', N'LAB', 1, N'Approve lab results', N'APPROVE', NULL, 1, 640)
+GO
+INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (290, N'LAB.RESULT.EDIT_APPROVED', N'تعديل نتيجة تحليل معتمدة', N'LAB', 1, N'Correct an approved lab result', N'UPDATE', NULL, 1, 645)
 GO
 SET IDENTITY_INSERT [sec].[Permissions] OFF
 GO
@@ -7955,6 +7997,12 @@ INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VA
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (691, 1, 287)
 GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (718, 1, 288)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (719, 1, 289)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (720, 1, 290)
+GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (514, 2, 196)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (515, 2, 198)
@@ -8047,13 +8095,11 @@ INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VA
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (687, 4, 280)
 GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (717, 4, 289)
+GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (572, 5, 196)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (573, 5, 198)
-GO
-INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (574, 5, 206)
-GO
-INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (575, 5, 207)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (576, 5, 212)
 GO
@@ -8065,15 +8111,17 @@ INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VA
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (580, 5, 224)
 GO
-INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (625, 5, 244)
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (712, 5, 255)
 GO
-INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (623, 5, 245)
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (713, 5, 256)
 GO
-INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (628, 5, 246)
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (714, 5, 257)
 GO
-INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (631, 5, 247)
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (715, 5, 258)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (689, 5, 278)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (716, 5, 288)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (581, 6, 196)
 GO
@@ -8207,6 +8255,46 @@ INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VA
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (619, 9, 243)
 GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (692, 10, 196)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (693, 10, 198)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (694, 10, 205)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (695, 10, 206)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (696, 10, 207)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (697, 10, 244)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (698, 10, 245)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (699, 10, 246)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (700, 10, 247)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (701, 10, 248)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (702, 10, 249)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (703, 10, 250)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (704, 10, 251)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (705, 10, 252)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (706, 10, 253)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (707, 10, 254)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (708, 10, 274)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (709, 10, 275)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (710, 10, 276)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (711, 10, 277)
+GO
 SET IDENTITY_INSERT [sec].[RolePermissions] OFF
 GO
 SET IDENTITY_INSERT [sec].[Roles] ON 
@@ -8230,20 +8318,22 @@ INSERT [sec].[Roles] ([RoleID], [RoleCode], [RoleNameAr], [RoleNameEn], [IsSyste
 GO
 INSERT [sec].[Roles] ([RoleID], [RoleCode], [RoleNameAr], [RoleNameEn], [IsSystemRole], [IsActive]) VALUES (9, N'TECH_SUPPORT', N'الدعم الفني', N'Technical Support', 1, 1)
 GO
+INSERT [sec].[Roles] ([RoleID], [RoleCode], [RoleNameAr], [RoleNameEn], [IsSystemRole], [IsActive]) VALUES (10, N'STOREKEEPER', N'أمين المخزن', N'Store keeper', 1, 1)
+GO
 SET IDENTITY_INSERT [sec].[Roles] OFF
 GO
 SET IDENTITY_INSERT [alert].[AlertRules] ON 
 
 GO
-INSERT [alert].[AlertRules] ([AlertRuleID], [RuleCode], [RuleNameAr], [RuleNameEn], [ModuleCode], [AlertSeverityID], [ConditionExpression], [MessageTemplateAr], [IsActive]) VALUES (1, N'LOW_SPO2', N'ط§ظ†ط®ظپط§ط¶ ط§ظ„ط£ظƒط³ط¬ظٹظ† ط£ط«ظ†ط§ط، ط§ظ„ط¬ظ„ط³ط©', NULL, N'DIALYSIS', 3, N'SPO2 < 92', N'ط§ظ†ط®ظپط§ط¶ طھط´ط¨ط¹ ط§ظ„ط£ظƒط³ط¬ظٹظ† ظ„ظ„ظ…ط±ظٹط¶ ط£ط«ظ†ط§ط، ط¬ظ„ط³ط© ط§ظ„ط؛ط³ظٹظ„.', 1)
+INSERT [alert].[AlertRules] ([AlertRuleID], [RuleCode], [RuleNameAr], [RuleNameEn], [ModuleCode], [AlertSeverityID], [ConditionExpression], [MessageTemplateAr], [IsActive]) VALUES (1, N'LOW_SPO2', N'انخفاض الأكسجين أثناء الجلسة', NULL, N'DIALYSIS', 3, N'SPO2 < 92', N'انخفاض تشبع الأكسجين للمريض أثناء جلسة الغسيل.', 1)
 GO
-INSERT [alert].[AlertRules] ([AlertRuleID], [RuleCode], [RuleNameAr], [RuleNameEn], [ModuleCode], [AlertSeverityID], [ConditionExpression], [MessageTemplateAr], [IsActive]) VALUES (2, N'LOW_BP', N'ط§ظ†ط®ظپط§ط¶ ط§ظ„ط¶ط؛ط· ط£ط«ظ†ط§ط، ط§ظ„ط¬ظ„ط³ط©', NULL, N'DIALYSIS', 3, N'SystolicBP < 90', N'ط§ظ†ط®ظپط§ط¶ ط¶ط؛ط· ط§ظ„ط¯ظ… ط£ط«ظ†ط§ط، ط¬ظ„ط³ط© ط§ظ„ط؛ط³ظٹظ„.', 1)
+INSERT [alert].[AlertRules] ([AlertRuleID], [RuleCode], [RuleNameAr], [RuleNameEn], [ModuleCode], [AlertSeverityID], [ConditionExpression], [MessageTemplateAr], [IsActive]) VALUES (2, N'LOW_BP', N'انخفاض الضغط أثناء الجلسة', NULL, N'DIALYSIS', 3, N'SystolicBP < 90', N'انخفاض ضغط الدم أثناء جلسة الغسيل.', 1)
 GO
-INSERT [alert].[AlertRules] ([AlertRuleID], [RuleCode], [RuleNameAr], [RuleNameEn], [ModuleCode], [AlertSeverityID], [ConditionExpression], [MessageTemplateAr], [IsActive]) VALUES (3, N'HIGH_POTASSIUM', N'ط§ط±طھظپط§ط¹ ط§ظ„ط¨ظˆطھط§ط³ظٹظˆظ…', NULL, N'LAB', 3, N'Potassium >= 6', N'ظ‚ظٹظ…ط© ط§ظ„ط¨ظˆطھط§ط³ظٹظˆظ… ط­ط±ط¬ط© ظˆطھط­طھط§ط¬ ظ…ط±ط§ط¬ط¹ط© ط·ط¨ظٹط©.', 1)
+INSERT [alert].[AlertRules] ([AlertRuleID], [RuleCode], [RuleNameAr], [RuleNameEn], [ModuleCode], [AlertSeverityID], [ConditionExpression], [MessageTemplateAr], [IsActive]) VALUES (3, N'HIGH_POTASSIUM', N'ارتفاع البوتاسيوم', NULL, N'LAB', 3, N'Potassium >= 6', N'قيمة البوتاسيوم حرجة وتحتاج مراجعة طبية.', 1)
 GO
-INSERT [alert].[AlertRules] ([AlertRuleID], [RuleCode], [RuleNameAr], [RuleNameEn], [ModuleCode], [AlertSeverityID], [ConditionExpression], [MessageTemplateAr], [IsActive]) VALUES (4, N'INFECTION_MACHINE_CONFLICT', N'طھط¹ط§ط±ط¶ ط¹ط¯ظˆظ‰ ظ…ط¹ ط¬ظ‡ط§ط²', NULL, N'INFECTION', 4, N'Patient infection != machine isolation', N'ظٹظˆط¬ط¯ طھط¹ط§ط±ط¶ ط¨ظٹظ† ط­ط§ظ„ط© ط§ظ„ط¹ط¯ظˆظ‰ ظˆط§ظ„ط¬ظ‡ط§ط²/ط§ظ„ط؛ط±ظپط© ط§ظ„ظ…ط­ط¯ط¯ط©.', 1)
+INSERT [alert].[AlertRules] ([AlertRuleID], [RuleCode], [RuleNameAr], [RuleNameEn], [ModuleCode], [AlertSeverityID], [ConditionExpression], [MessageTemplateAr], [IsActive]) VALUES (4, N'INFECTION_MACHINE_CONFLICT', N'تعارض عدوى مع جهاز', NULL, N'INFECTION', 4, N'Patient infection != machine isolation', N'يوجد تعارض بين حالة العدوى والجهاز/الغرفة المحددة.', 1)
 GO
-INSERT [alert].[AlertRules] ([AlertRuleID], [RuleCode], [RuleNameAr], [RuleNameEn], [ModuleCode], [AlertSeverityID], [ConditionExpression], [MessageTemplateAr], [IsActive]) VALUES (5, N'LOW_STOCK', N'ظ†ظ‚طµ ظ…ط®ط²ظˆظ†', NULL, N'INVENTORY', 2, N'Qty <= MinStock', N'ط§ظ„طµظ†ظپ ظˆطµظ„ ط¥ظ„ظ‰ ط§ظ„ط­ط¯ ط§ظ„ط£ط¯ظ†ظ‰ ظ„ظ„ظ…ط®ط²ظˆظ†.', 1)
+INSERT [alert].[AlertRules] ([AlertRuleID], [RuleCode], [RuleNameAr], [RuleNameEn], [ModuleCode], [AlertSeverityID], [ConditionExpression], [MessageTemplateAr], [IsActive]) VALUES (5, N'LOW_STOCK', N'نقص مخزون', NULL, N'INVENTORY', 2, N'Qty <= MinStock', N'الصنف وصل إلى الحد الأدنى للمخزون.', 1)
 GO
 SET IDENTITY_INSERT [alert].[AlertRules] OFF
 GO
@@ -8384,7 +8474,7 @@ BEGIN
     SET ReleasedAt = ISNULL(logu.ReleasedAt, SYSDATETIME()),
         ReleasedByUserID = COALESCE(logu.ReleasedByUserID, a.ClosedByUserID),
         StatusAfterSessionID = 1,
-        Notes = COALESCE(logu.Notes + N' - ', N'') + N'ط¥ط؛ظ„ط§ظ‚ طھظ„ظ‚ط§ط¦ظٹ ط¨ط¹ط¯ ط§ط¹طھظ…ط§ط¯ ط§ظ„ط¬ظ„ط³ط©'
+        Notes = COALESCE(logu.Notes + N' - ', N'') + N'إغلاق تلقائي بعد اعتماد الجلسة'
     FROM dialysis.MachineUsageLogs logu
     INNER JOIN @ApprovedSessions a ON a.DialysisSessionID = logu.DialysisSessionID
     WHERE logu.ReleasedAt IS NULL;
@@ -8443,8 +8533,8 @@ BEGIN
     INSERT INTO alert.SystemIntegrationEvents
     (PatientID, DialysisSessionID, EventSource, EventType, EventTitle, EventDetails, SeverityCode, IsOpen, SourceRecordID)
     SELECT i.PatientID, i.DialysisSessionID, N'DIALYSIS', N'PATIENT_ABSENCE',
-           N'ط؛ظٹط§ط¨ ظ…ط±ظٹط¶ ط¹ظ† ط¬ظ„ط³ط© ط؛ط³ظٹظ„',
-           N'طھظ… طھط³ط¬ظٹظ„ ط؛ظٹط§ط¨ ط§ظ„ظ…ط±ظٹط¶ ط¹ظ† ط§ظ„ط¬ظ„ط³ط© ط±ظ‚ظ… ' + ISNULL(i.SessionNo, N''),
+           N'غياب مريض عن جلسة غسيل',
+           N'تم تسجيل غياب المريض عن الجلسة رقم ' + ISNULL(i.SessionNo, N''),
            CASE WHEN i.AttendanceStatusID = 5 THEN N'HIGH' ELSE N'MEDIUM' END,
            1, i.DialysisSessionID
     FROM inserted i
@@ -8542,8 +8632,32 @@ ALTER TABLE [inventory].[IssueVouchers] ENABLE TRIGGER [trg_BlockIssueVouchersAf
 GO
 SET ANSI_NULLS ON
 GO
-SET QUOTED_IDENTIFIER OFF
+SET QUOTED_IDENTIFIER ON
 GO
+CREATE TRIGGER [inventory].[trg_StockMovements_CountFreeze] ON [inventory].[StockMovements] AFTER INSERT AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @Msg NVARCHAR(400);
+    SELECT TOP 1 @Msg = N'المخزن «' + l.LocationNameAr + N'» تحت الجرد (' + c.CountNo + N'): الحركة موقوفة حتى اعتماد الجرد أو إلغائه.'
+    FROM inserted i
+    INNER JOIN inventory.InventoryCounts c ON c.InventoryLocationID = i.InventoryLocationID AND c.CountStatus = N'IN_PROGRESS'
+    INNER JOIN inventory.InventoryLocations l ON l.InventoryLocationID = i.InventoryLocationID;
+    IF @Msg IS NOT NULL
+    BEGIN
+        RAISERROR(@Msg, 16, 1);
+        ROLLBACK TRANSACTION;
+        RETURN;
+    END
+END;
+
+GO
+ALTER TABLE [inventory].[StockMovements] ENABLE TRIGGER [trg_StockMovements_CountFreeze]
+GO
+SET ANSI_NULLS ON
+GO
+SET QUOTED_IDENTIFIER ON
+GO
+
 CREATE TRIGGER [lab].[trg_BlockLabOrdersAfterSessionApproval] ON [lab].[LabOrders] AFTER INSERT, UPDATE, DELETE AS
 BEGIN
     IF (
@@ -8563,7 +8677,8 @@ BEGIN
         RETURN;
     END
 
-    IF EXISTS (
+    IF NOT EXISTS (SELECT 1 FROM inserted)
+       AND EXISTS (
         SELECT 1
         FROM deleted d
         INNER JOIN dialysis.DialysisSessions ds ON ds.DialysisSessionID = d.DialysisSessionID
@@ -8664,7 +8779,7 @@ BEGIN
         INNER JOIN ref.LabTests lt ON lt.LabTestID = i.LabTestID
         WHERE (
               UPPER(ISNULL(i.TextValue, N'')) LIKE N'%POSITIVE%'
-           OR ISNULL(i.TextValue, N'') LIKE N'%ظ…ظˆط¬ط¨%'
+           OR ISNULL(i.TextValue, N'') LIKE N'%موجب%'
            OR ISNULL(i.TextValue, N'') LIKE N'%+%'
         )
           AND (
@@ -8687,9 +8802,9 @@ BEGIN
     (PatientID, InfectionTypeID, TestDate, ResultText, EffectiveFrom, Notes, RecordedByUserID, SourceType,
      SourceTable, SourceRecordID, LabOrderID, LabResultID, ChangeReason, CreatedByUserID)
     SELECT r.PatientID, r.InfectionTypeID, CONVERT(date, GETDATE()), r.TextValue, CONVERT(date, GETDATE()),
-           N'طھط­ط¯ظٹط« طھظ„ظ‚ط§ط¦ظٹ ظ…ظ† ظ†طھظٹط¬ط© ظ…ط®طھط¨ط± ظ…ظˆط¬ط¨ط©', NULL, N'LAB_RESULT',
+           N'تحديث تلقائي من نتيجة مختبر موجبة', NULL, N'LAB_RESULT',
            N'lab.LabResults', r.LabResultID, r.LabOrderID, r.LabResultID,
-           N'ظ†طھظٹط¬ط© ط¹ط¯ظˆظ‰ ظ…ظˆط¬ط¨ط©', NULL
+           N'نتيجة عدوى موجبة', NULL
     FROM @Resolved r
     WHERE NOT EXISTS (
         SELECT 1 FROM infection.PatientInfectionHistory h
@@ -8699,8 +8814,8 @@ BEGIN
     INSERT INTO alert.SystemIntegrationEvents
     (PatientID, DialysisSessionID, EventSource, EventType, EventTitle, EventDetails, SeverityCode, IsOpen, SourceRecordID)
     SELECT r.PatientID, r.DialysisSessionID, N'LAB', N'POSITIVE_INFECTION',
-           N'ظ†طھظٹط¬ط© ط¹ط¯ظˆظ‰ ظ…ظˆط¬ط¨ط©',
-           N'طھظ… ط§ط¹طھظ…ط§ط¯ ط£ظˆ ط­ظپط¸ ظ†طھظٹط¬ط© ظ…ظˆط¬ط¨ط© ظ„طھط­ظ„ظٹظ„ ' + r.TestCode + N': ' + ISNULL(r.TextValue, N''),
+           N'نتيجة عدوى موجبة',
+           N'تم اعتماد أو حفظ نتيجة موجبة لتحليل ' + r.TestCode + N': ' + ISNULL(r.TextValue, N''),
            N'CRITICAL', 1, r.LabResultID
     FROM @Resolved r
     WHERE NOT EXISTS (
@@ -8716,5 +8831,5 @@ ALTER TABLE [lab].[LabResults] ENABLE TRIGGER [trg_LabResults_PositiveInfectionS
 GO
 IF OBJECT_ID(N'app.SchemaVersion', N'U') IS NULL
     CREATE TABLE app.SchemaVersion (Version NVARCHAR(20) NOT NULL, AppliedAt DATETIME2 NOT NULL CONSTRAINT DF_SchemaVersion_AppliedAt DEFAULT (SYSDATETIME()), Note NVARCHAR(200) NULL);
-INSERT INTO app.SchemaVersion (Version, Note) VALUES (N'032', N'New installation from 001_full_schema.sql');
+INSERT INTO app.SchemaVersion (Version, Note) VALUES (N'036', N'New installation from 001_full_schema.sql');
 GO
