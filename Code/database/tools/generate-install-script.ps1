@@ -15,7 +15,7 @@ param(
     [string] $User,
     [string] $Password,
     [switch] $WindowsAuth,
-    [string] $SchemaVersion = "037",
+    [string] $SchemaVersion = "040",
     [string] $OutFile
 )
 
@@ -166,7 +166,11 @@ $triggerOptions = New-Object Microsoft.SqlServer.Management.Smo.ScriptingOptions
 $triggerOptions.SchemaQualify = $true
 foreach ($t in $tables) { foreach ($tr in $t.Triggers) { Add-Scripts ($tr.Script($triggerOptions)) } }
 
-# 5. Record the schema version
+# 5. Defaults kept in operational tables (UTF-8 file next to this script; read explicitly as UTF-8)
+$defaultsFile = Join-Path $scriptFolder "install-defaults.sql"
+if (Test-Path $defaultsFile) { [void]$sb.AppendLine([IO.File]::ReadAllText($defaultsFile, [Text.Encoding]::UTF8)) }
+
+# 6. Record the schema version
 [void]$sb.AppendLine(@"
 IF OBJECT_ID(N'app.SchemaVersion', N'U') IS NULL
     CREATE TABLE app.SchemaVersion (Version NVARCHAR(20) NOT NULL, AppliedAt DATETIME2 NOT NULL CONSTRAINT DF_SchemaVersion_AppliedAt DEFAULT (SYSDATETIME()), Note NVARCHAR(200) NULL);

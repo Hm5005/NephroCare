@@ -1,6 +1,6 @@
 ﻿/*
-  NephroCare - full database for a NEW installation (schema version 037).
-  Generated 2026-12-06 16:25 from [NephroCareSys] by database\tools\generate-install-script.ps1. Do not edit by hand.
+  NephroCare - full database for a NEW installation (schema version 040).
+  Generated 2026-12-06 18:04 from [NephroCareSys] by database\tools\generate-install-script.ps1. Do not edit by hand.
 
   How to use:
     1. Create an EMPTY database with the same collation, then run this script inside it:
@@ -908,12 +908,22 @@ CREATE TABLE [core].[PatientDocuments](
 	[RelatedEntityName] [nvarchar](100) NULL,
 	[RelatedEntityID] [bigint] NULL,
 	[PhysicalFilePath] [nvarchar](1000) NULL,
+	[IsExternal] [bit] NOT NULL,
+	[SourceFacilityName] [nvarchar](300) NULL,
  CONSTRAINT [PK_PatientDocuments] PRIMARY KEY CLUSTERED 
 (
 	[PatientDocumentID] ASC
 )WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, IGNORE_DUP_KEY = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
 ) ON [PRIMARY]
 
+GO
+CREATE NONCLUSTERED INDEX [IX_PatientDocuments_Patient] ON [core].[PatientDocuments]
+(
+	[PatientID] ASC,
+	[IsDeleted] ASC
+)
+INCLUDE ( 	[IsExternal],
+	[UploadedAt]) WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, SORT_IN_TEMPDB = OFF, DROP_EXISTING = OFF, ONLINE = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
 GO
 ALTER TABLE [core].[PatientDocuments] ADD  CONSTRAINT [DF_PatientDocuments_UploadedAt]  DEFAULT (sysdatetime()) FOR [UploadedAt]
 GO
@@ -922,6 +932,8 @@ GO
 ALTER TABLE [core].[PatientDocuments] ADD  CONSTRAINT [DF_PatientDocuments_IsLegalConsent]  DEFAULT ((0)) FOR [IsLegalConsent]
 GO
 ALTER TABLE [core].[PatientDocuments] ADD  CONSTRAINT [DF_PatientDocuments_SignedByPatient]  DEFAULT ((0)) FOR [SignedByPatient]
+GO
+ALTER TABLE [core].[PatientDocuments] ADD  CONSTRAINT [DF_PatientDocuments_IsExternal]  DEFAULT ((0)) FOR [IsExternal]
 GO
 SET ANSI_NULLS ON
 GO
@@ -3616,6 +3628,10 @@ CREATE TABLE [ops].[MachineMaintenance](
 	[CostAmount] [decimal](18, 3) NULL,
 	[CreatedByUserID] [int] NULL,
 	[CreatedAt] [datetime2](0) NOT NULL,
+	[MaintenancePlanID] [int] NULL,
+	[ResultCode] [nvarchar](30) NOT NULL,
+	[SessionsAtMaintenance] [int] NULL,
+	[OperatingMinutesAtMaintenance] [int] NULL,
  CONSTRAINT [PK_MachineMaintenance] PRIMARY KEY CLUSTERED 
 (
 	[MachineMaintenanceID] ASC
@@ -3623,7 +3639,54 @@ CREATE TABLE [ops].[MachineMaintenance](
 ) ON [PRIMARY]
 
 GO
+CREATE NONCLUSTERED INDEX [IX_MachineMaintenance_Machine] ON [ops].[MachineMaintenance]
+(
+	[MachineID] ASC,
+	[MaintenanceDate] ASC
+)
+INCLUDE ( 	[MaintenancePlanID]) WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, SORT_IN_TEMPDB = OFF, DROP_EXISTING = OFF, ONLINE = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
+GO
 ALTER TABLE [ops].[MachineMaintenance] ADD  CONSTRAINT [DF_MachineMaintenance_CreatedAt]  DEFAULT (sysdatetime()) FOR [CreatedAt]
+GO
+ALTER TABLE [ops].[MachineMaintenance] ADD  CONSTRAINT [DF_MachineMaintenance_Result]  DEFAULT (N'OK') FOR [ResultCode]
+GO
+ALTER TABLE [ops].[MachineMaintenance]  WITH CHECK ADD  CONSTRAINT [CK_MachineMaintenance_Result] CHECK  (([ResultCode]=N'OUT_OF_SERVICE' OR [ResultCode]=N'NEEDS_FOLLOW_UP' OR [ResultCode]=N'OK'))
+GO
+ALTER TABLE [ops].[MachineMaintenance] CHECK CONSTRAINT [CK_MachineMaintenance_Result]
+GO
+SET ANSI_NULLS ON
+GO
+SET QUOTED_IDENTIFIER ON
+GO
+CREATE TABLE [ops].[MaintenancePlans](
+	[MaintenancePlanID] [int] IDENTITY(1,1) NOT NULL,
+	[MachineID] [int] NULL,
+	[TaskNameAr] [nvarchar](200) NOT NULL,
+	[IntervalType] [nvarchar](20) NOT NULL,
+	[IntervalValue] [int] NOT NULL,
+	[WarnBefore] [int] NULL,
+	[Instructions] [nvarchar](2000) NULL,
+	[IsActive] [bit] NOT NULL,
+	[CreatedAt] [datetime2](0) NOT NULL,
+	[CreatedByUserID] [int] NULL,
+ CONSTRAINT [PK_MaintenancePlans] PRIMARY KEY CLUSTERED 
+(
+	[MaintenancePlanID] ASC
+)WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, IGNORE_DUP_KEY = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
+) ON [PRIMARY]
+
+GO
+ALTER TABLE [ops].[MaintenancePlans] ADD  CONSTRAINT [DF_MaintenancePlans_Active]  DEFAULT ((1)) FOR [IsActive]
+GO
+ALTER TABLE [ops].[MaintenancePlans] ADD  CONSTRAINT [DF_MaintenancePlans_Created]  DEFAULT (sysdatetime()) FOR [CreatedAt]
+GO
+ALTER TABLE [ops].[MaintenancePlans]  WITH CHECK ADD  CONSTRAINT [CK_MaintenancePlans_Type] CHECK  (([IntervalType]=N'HOURS' OR [IntervalType]=N'SESSIONS' OR [IntervalType]=N'DAYS'))
+GO
+ALTER TABLE [ops].[MaintenancePlans] CHECK CONSTRAINT [CK_MaintenancePlans_Type]
+GO
+ALTER TABLE [ops].[MaintenancePlans]  WITH CHECK ADD  CONSTRAINT [CK_MaintenancePlans_Value] CHECK  (([IntervalValue]>(0)))
+GO
+ALTER TABLE [ops].[MaintenancePlans] CHECK CONSTRAINT [CK_MaintenancePlans_Value]
 GO
 SET ANSI_NULLS ON
 GO
@@ -3943,6 +4006,87 @@ GO
 ALTER TABLE [pharmacy].[MonthlyMedicationPrescriptions] ADD  CONSTRAINT [DF_MonthlyMedicationPrescriptions_Status]  DEFAULT (N'DRAFT') FOR [PrescriptionStatus]
 GO
 ALTER TABLE [pharmacy].[MonthlyMedicationPrescriptions] ADD  CONSTRAINT [DF_MonthlyMedicationPrescriptions_CreatedAt]  DEFAULT (sysdatetime()) FOR [CreatedAt]
+GO
+SET ANSI_NULLS ON
+GO
+SET QUOTED_IDENTIFIER ON
+GO
+CREATE TABLE [pharmacy].[PrescriptionItems](
+	[PrescriptionItemID] [bigint] IDENTITY(1,1) NOT NULL,
+	[PrescriptionID] [bigint] NOT NULL,
+	[InventoryItemID] [int] NOT NULL,
+	[Quantity] [decimal](18, 3) NOT NULL,
+	[DoseText] [nvarchar](300) NULL,
+	[Notes] [nvarchar](500) NULL,
+	[DispensedQty] [decimal](18, 3) NULL,
+ CONSTRAINT [PK_PrescriptionItems] PRIMARY KEY CLUSTERED 
+(
+	[PrescriptionItemID] ASC
+)WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, IGNORE_DUP_KEY = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
+) ON [PRIMARY]
+
+GO
+CREATE NONCLUSTERED INDEX [IX_PrescriptionItems_Rx] ON [pharmacy].[PrescriptionItems]
+(
+	[PrescriptionID] ASC
+)WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, SORT_IN_TEMPDB = OFF, DROP_EXISTING = OFF, ONLINE = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
+GO
+ALTER TABLE [pharmacy].[PrescriptionItems]  WITH CHECK ADD  CONSTRAINT [CK_PrescriptionItems_Qty] CHECK  (([Quantity]>(0)))
+GO
+ALTER TABLE [pharmacy].[PrescriptionItems] CHECK CONSTRAINT [CK_PrescriptionItems_Qty]
+GO
+SET ANSI_NULLS ON
+GO
+SET QUOTED_IDENTIFIER ON
+GO
+CREATE TABLE [pharmacy].[Prescriptions](
+	[PrescriptionID] [bigint] IDENTITY(1,1) NOT NULL,
+	[PrescriptionNo] [nvarchar](50) NOT NULL,
+	[PatientID] [int] NOT NULL,
+	[DoctorStaffID] [int] NOT NULL,
+	[PrescriptionDate] [datetime2](0) NOT NULL,
+	[PrescriptionStatus] [nvarchar](20) NOT NULL,
+	[Notes] [nvarchar](1000) NULL,
+	[CreatedByUserID] [int] NULL,
+	[IssueVoucherID] [bigint] NULL,
+	[DispensedAt] [datetime2](0) NULL,
+	[DispensedByUserID] [int] NULL,
+	[CancelledAt] [datetime2](0) NULL,
+	[CancelledByUserID] [int] NULL,
+	[CancelReason] [nvarchar](500) NULL,
+ CONSTRAINT [PK_Prescriptions] PRIMARY KEY CLUSTERED 
+(
+	[PrescriptionID] ASC
+)WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, IGNORE_DUP_KEY = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY],
+ CONSTRAINT [UQ_Prescriptions_No] UNIQUE NONCLUSTERED 
+(
+	[PrescriptionNo] ASC
+)WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, IGNORE_DUP_KEY = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
+) ON [PRIMARY]
+
+GO
+CREATE NONCLUSTERED INDEX [IX_Prescriptions_Patient] ON [pharmacy].[Prescriptions]
+(
+	[PatientID] ASC,
+	[PrescriptionDate] ASC
+)WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, SORT_IN_TEMPDB = OFF, DROP_EXISTING = OFF, ONLINE = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
+GO
+SET ANSI_PADDING ON
+
+GO
+CREATE NONCLUSTERED INDEX [IX_Prescriptions_Status] ON [pharmacy].[Prescriptions]
+(
+	[PrescriptionStatus] ASC,
+	[PrescriptionDate] ASC
+)WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, SORT_IN_TEMPDB = OFF, DROP_EXISTING = OFF, ONLINE = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
+GO
+ALTER TABLE [pharmacy].[Prescriptions] ADD  CONSTRAINT [DF_Prescriptions_Date]  DEFAULT (sysdatetime()) FOR [PrescriptionDate]
+GO
+ALTER TABLE [pharmacy].[Prescriptions] ADD  CONSTRAINT [DF_Prescriptions_Status]  DEFAULT (N'PENDING') FOR [PrescriptionStatus]
+GO
+ALTER TABLE [pharmacy].[Prescriptions]  WITH CHECK ADD  CONSTRAINT [CK_Prescriptions_Status] CHECK  (([PrescriptionStatus]=N'CANCELLED' OR [PrescriptionStatus]=N'PARTIAL' OR [PrescriptionStatus]=N'DISPENSED' OR [PrescriptionStatus]=N'PENDING'))
+GO
+ALTER TABLE [pharmacy].[Prescriptions] CHECK CONSTRAINT [CK_Prescriptions_Status]
 GO
 SET ANSI_NULLS ON
 GO
@@ -6441,6 +6585,16 @@ REFERENCES [dialysis].[DialysisMachines] ([MachineID])
 GO
 ALTER TABLE [ops].[MachineMaintenance] CHECK CONSTRAINT [FK_MachineMaintenance_Machine]
 GO
+ALTER TABLE [ops].[MachineMaintenance]  WITH CHECK ADD  CONSTRAINT [FK_MachineMaintenance_Plan] FOREIGN KEY([MaintenancePlanID])
+REFERENCES [ops].[MaintenancePlans] ([MaintenancePlanID])
+GO
+ALTER TABLE [ops].[MachineMaintenance] CHECK CONSTRAINT [FK_MachineMaintenance_Plan]
+GO
+ALTER TABLE [ops].[MaintenancePlans]  WITH CHECK ADD  CONSTRAINT [FK_MaintenancePlans_Machine] FOREIGN KEY([MachineID])
+REFERENCES [dialysis].[DialysisMachines] ([MachineID])
+GO
+ALTER TABLE [ops].[MaintenancePlans] CHECK CONSTRAINT [FK_MaintenancePlans_Machine]
+GO
 ALTER TABLE [ops].[StaffAttendance]  WITH CHECK ADD  CONSTRAINT [FK_StaffAttendance_Shift] FOREIGN KEY([ShiftTypeID])
 REFERENCES [ref].[ShiftTypes] ([ShiftTypeID])
 GO
@@ -6560,6 +6714,31 @@ ALTER TABLE [pharmacy].[MonthlyMedicationBags]  WITH CHECK ADD  CONSTRAINT [FK_M
 REFERENCES [ref].[MedicationBagStatuses] ([MedicationBagStatusID])
 GO
 ALTER TABLE [pharmacy].[MonthlyMedicationBags] CHECK CONSTRAINT [FK_MonthlyMedicationBags_Status]
+GO
+ALTER TABLE [pharmacy].[PrescriptionItems]  WITH CHECK ADD  CONSTRAINT [FK_PrescriptionItems_Item] FOREIGN KEY([InventoryItemID])
+REFERENCES [inventory].[InventoryItems] ([InventoryItemID])
+GO
+ALTER TABLE [pharmacy].[PrescriptionItems] CHECK CONSTRAINT [FK_PrescriptionItems_Item]
+GO
+ALTER TABLE [pharmacy].[PrescriptionItems]  WITH CHECK ADD  CONSTRAINT [FK_PrescriptionItems_Rx] FOREIGN KEY([PrescriptionID])
+REFERENCES [pharmacy].[Prescriptions] ([PrescriptionID])
+GO
+ALTER TABLE [pharmacy].[PrescriptionItems] CHECK CONSTRAINT [FK_PrescriptionItems_Rx]
+GO
+ALTER TABLE [pharmacy].[Prescriptions]  WITH CHECK ADD  CONSTRAINT [FK_Prescriptions_Doctor] FOREIGN KEY([DoctorStaffID])
+REFERENCES [core].[Staff] ([StaffID])
+GO
+ALTER TABLE [pharmacy].[Prescriptions] CHECK CONSTRAINT [FK_Prescriptions_Doctor]
+GO
+ALTER TABLE [pharmacy].[Prescriptions]  WITH CHECK ADD  CONSTRAINT [FK_Prescriptions_Issue] FOREIGN KEY([IssueVoucherID])
+REFERENCES [inventory].[IssueVouchers] ([IssueVoucherID])
+GO
+ALTER TABLE [pharmacy].[Prescriptions] CHECK CONSTRAINT [FK_Prescriptions_Issue]
+GO
+ALTER TABLE [pharmacy].[Prescriptions]  WITH CHECK ADD  CONSTRAINT [FK_Prescriptions_Patient] FOREIGN KEY([PatientID])
+REFERENCES [core].[Patients] ([PatientID])
+GO
+ALTER TABLE [pharmacy].[Prescriptions] CHECK CONSTRAINT [FK_Prescriptions_Patient]
 GO
 ALTER TABLE [radiology].[RadiologyOrderExams]  WITH CHECK ADD  CONSTRAINT [FK_RadiologyOrderExams_ExamType] FOREIGN KEY([RadiologyExamTypeID])
 REFERENCES [ref].[RadiologyExamTypes] ([RadiologyExamTypeID])
@@ -7811,6 +7990,10 @@ INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr]
 GO
 INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (291, N'PHARMACY.DISPENSE', N'صرف دواء مباشر من الصيدلية بوصفة', N'PHARMACY', 1, N'Direct dispense from the pharmacy', N'CREATE', NULL, 1, 965)
 GO
+INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (292, N'PHARMACY.PRESCRIBE', N'كتابة وصفة إلكترونية للصيدلية', N'PHARMACY', 1, N'Write an electronic prescription', N'CREATE', NULL, 1, 966)
+GO
+INSERT [sec].[Permissions] ([PermissionID], [PermissionCode], [PermissionNameAr], [ModuleCode], [IsActive], [PermissionNameEn], [OperationType], [DescriptionAr], [RequiresAudit], [SortOrder]) VALUES (293, N'MACHINE.MAINTENANCE', N'تسجيل صيانة الأجهزة وإدارة برنامج الصيانة', N'MACHINE', 1, N'Record machine maintenance and manage plans', N'UPDATE', NULL, 1, 1210)
+GO
 SET IDENTITY_INSERT [sec].[Permissions] OFF
 GO
 SET IDENTITY_INSERT [sec].[RolePermissions] ON 
@@ -8010,6 +8193,10 @@ INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VA
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (721, 1, 291)
 GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (723, 1, 292)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (725, 1, 293)
+GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (514, 2, 196)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (515, 2, 198)
@@ -8055,6 +8242,8 @@ GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (684, 2, 278)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (682, 2, 282)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (724, 2, 292)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (559, 3, 196)
 GO
@@ -8263,6 +8452,8 @@ GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (621, 9, 242)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (619, 9, 243)
+GO
+INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (726, 9, 293)
 GO
 INSERT [sec].[RolePermissions] ([RolePermissionID], [RoleID], [PermissionID]) VALUES (692, 10, 196)
 GO
@@ -8838,7 +9029,19 @@ END;
 GO
 ALTER TABLE [lab].[LabResults] ENABLE TRIGGER [trg_LabResults_PositiveInfectionSync]
 GO
+-- Defaults a new installation starts with that live in operational tables (not copied from the reference
+-- database, which holds the center's own data). Appended to 001_full_schema.sql by generate-install-script.ps1.
+
+-- 040: periodic maintenance plans for all machines; the center edits or stops them from the machines screen.
+IF NOT EXISTS (SELECT 1 FROM ops.MaintenancePlans)
+    INSERT INTO ops.MaintenancePlans (MachineID, TaskNameAr, IntervalType, IntervalValue, WarnBefore, Instructions)
+    VALUES
+     (NULL, N'صيانة وقائية شهرية', N'DAYS', 30, 5, N'فحص التسريب، الحساسات، المضخات، وإنذارات الجهاز.'),
+     (NULL, N'تغيير الفلاتر', N'HOURS', 500, 50, N'تغيير فلاتر الماء والسوائل حسب ساعات التشغيل.'),
+     (NULL, N'معايرة سنوية من الشركة', N'DAYS', 365, 30, N'معايرة الموصلية والحرارة والضغط وإصدار شهادة.');
+GO
+
 IF OBJECT_ID(N'app.SchemaVersion', N'U') IS NULL
     CREATE TABLE app.SchemaVersion (Version NVARCHAR(20) NOT NULL, AppliedAt DATETIME2 NOT NULL CONSTRAINT DF_SchemaVersion_AppliedAt DEFAULT (SYSDATETIME()), Note NVARCHAR(200) NULL);
-INSERT INTO app.SchemaVersion (Version, Note) VALUES (N'037', N'New installation from 001_full_schema.sql');
+INSERT INTO app.SchemaVersion (Version, Note) VALUES (N'040', N'New installation from 001_full_schema.sql');
 GO
