@@ -294,7 +294,7 @@ export function CountsPanel({ auth, locations }: { auth: AuthState; locations: A
   )
 }
 
-export function ReturnFromIssueDialog({ auth, issueId, issueNo, onClose, onDone }: { auth: AuthState; issueId: number; issueNo?: string; onClose: () => void; onDone: (message: string) => void }) {
+export function ReturnFromIssueDialog({ auth, issueId, issueNo, onClose, onDone }: { auth: AuthState; issueId: number; issueNo?: string; onClose: () => void; onDone: (message: string, returnVoucherId?: number) => void }) {
   const [rows, setRows] = useState<ApiRow[]>([])
   const [qty, setQty] = useState<Record<number, string>>({})
   const [reasons, setReasons] = useState<Record<number, string>>({})
@@ -323,11 +323,11 @@ export function ReturnFromIssueDialog({ auth, issueId, issueNo, onClose, onDone 
     setBusy(true)
     setError('')
     try {
-      const res = await api<{ voucherNo: string }>(`/api/inventory/issues/${issueId}/return`, {
+      const res = await api<{ voucherNo: string; voucherId: number }>(`/api/inventory/issues/${issueId}/return`, {
         method: 'POST',
         body: JSON.stringify({ notes: notes || null, items: items.map((x) => ({ issueVoucherItemId: x.id, quantity: x.q, notes: reasons[x.id] || null })) }),
       }, auth.token)
-      onDone(`تم إنشاء المرتجع ${res.voucherNo} كمسودة من فاتورة الصرف ${issueNo ?? ''}. اعتمده من شاشة المرتجعات ليعود الرصيد.`)
+      onDone(`تم إنشاء المرتجع ${res.voucherNo} كمسودة من فاتورة الصرف ${issueNo ?? ''}. اعتمده من شاشة المرتجعات ليعود الرصيد.`, res.voucherId)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إنشاء المرتجع')
     } finally {

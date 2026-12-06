@@ -1,11 +1,14 @@
 using Microsoft.Data.SqlClient;
 using NephroCare.Api.Infrastructure;
+using NephroCare.Api.Models;
 using NephroCare.Api.Security;
 
 namespace NephroCare.Api.Endpoints;
 
 public sealed record PharmacyRequestLine(int InventoryItemId, decimal Quantity, string? Notes);
 public sealed record PharmacyRequestInput(string? Notes, PharmacyRequestLine[]? Items);
+public sealed record PharmacyDispenseLine(int InventoryItemId, decimal Quantity, string? DoseText, string? Notes);
+public sealed record PharmacyDispenseInput(int PatientId, int? DoctorStaffId, string? PrescriptionRef, string? ReceivedByName, string? ReceiverRelationship, string? Notes, PharmacyDispenseLine[]? Items);
 
 /// <summary>
 /// The pharmacy as its own section: it sees only its own stock and is loaded from the main store.
@@ -20,6 +23,9 @@ public static class PharmacyEndpoints
         group.MapGet("/stock", GetStockAsync);
         group.MapGet("/requests", GetRequestsAsync);
         group.MapPost("/requests", CreateRequestAsync);
+        group.MapGet("/dispenses", GetDispensesAsync);
+        group.MapGet("/dispenses/{id:long}", GetDispenseAsync);
+        group.MapPost("/dispenses", CreateDispenseAsync);
         return app;
     }
 
@@ -159,6 +165,171 @@ SELECT @ID, InventoryItemID, @Qty, UnitID, @Notes FROM inventory.InventoryItems 
             throw;
         }
     }
+
+    // ---------------------------------------------------------------- direct dispense
+    // A single prescription dispensed at the pharmacy window, outside the monthly bag. It is an issue voucher
+    // of type PHARMACY_DIRECT from the pharmacy, created and approved at once: FEFO, no expired batches, and
+    // never touching stock reserved for prepared bags. Returns go through the normal return-from-issue path.
+
+    private const string DirectType = "PHARMACY_DIRECT";
+
+    private static bool CanSeeDispenses(HttpContext ctx) =>
+        ctx.User.HasPermission("PHARMACY.VIEW") || ctx.User.HasPermission("PHARMACY.DISPENSE") || ctx.User.HasPermission("PHARMACY.MANAGE");
+
+    private static bool CanSeeCost(HttpContext ctx) =>
+        ctx.User.HasPermission("PHARMACY.BAG.COST") || ctx.User.HasPermission("PHARMACY.MANAGE");
+
+    private static async Task<IResult> GetDispensesAsync(HttpContext ctx, Db db, DateOnly? from, DateOnly? to, string? search)
+    {
+        if (!CanSeeDispenses(ctx)) return PermissionExtensions.ForbiddenArabic();
+        var fromDate = (from ?? DateOnly.FromDateTime(DateTime.Today.AddDays(-30))).ToDateTime(TimeOnly.MinValue);
+        var toDate = (to ?? DateOnly.FromDateTime(DateTime.Today)).ToDateTime(TimeOnly.MaxValue);
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+SELECT TOP 300 v.IssueVoucherID, v.IssueVoucherNo, v.IssueDate, v.IssueStatus, v.PrescriptionRef,
+       v.ReceivedByName, v.ReceiverRelationship, v.Notes, v.TotalCost,
+       p.PatientID, p.MedicalRecordNo, p.FullNameAr AS PatientName, doc.FullNameAr AS DoctorName,
+       u.DisplayName AS DispensedBy,
+       (SELECT COUNT(*) FROM inventory.IssueVoucherItems i WHERE i.IssueVoucherID = v.IssueVoucherID) AS ItemsCount,
+       ISNULL((SELECT SUM(ri.Quantity) FROM inventory.ReturnVoucherItems ri
+               INNER JOIN inventory.ReturnVouchers rv ON rv.ReturnVoucherID = ri.ReturnVoucherID
+               WHERE rv.SourceIssueVoucherID = v.IssueVoucherID AND rv.ReturnStatus = N'APPROVED'), 0) AS ReturnedQty
+FROM inventory.IssueVouchers v
+LEFT JOIN core.Patients p ON p.PatientID = v.PatientID
+LEFT JOIN core.Staff doc ON doc.StaffID = v.DoctorStaffID
+LEFT JOIN sec.Users u ON u.UserID = v.IssuedByUserID
+WHERE v.IssueTypeCode = @Type
+  AND v.IssueDate BETWEEN @From AND @To
+  AND (@Search IS NULL OR p.FullNameAr LIKE N'%' + @Search + N'%' OR p.MedicalRecordNo LIKE N'%' + @Search + N'%'
+       OR v.IssueVoucherNo LIKE N'%' + @Search + N'%' OR v.PrescriptionRef LIKE N'%' + @Search + N'%')
+ORDER BY v.IssueDate DESC;";
+        cmd.Parameters.AddWithValue("@Type", DirectType);
+        cmd.Parameters.AddWithValue("@From", fromDate);
+        cmd.Parameters.AddWithValue("@To", toDate);
+        cmd.Parameters.AddWithValue("@Search", string.IsNullOrWhiteSpace(search) ? DBNull.Value : search.Trim());
+        var rows = await ReadAsync(cmd);
+        if (!CanSeeCost(ctx)) foreach (var r in rows) r.Remove("totalCost");
+        return Results.Ok(new { success = true, data = rows });
+    }
+
+    private static async Task<IResult> GetDispenseAsync(HttpContext ctx, Db db, long id)
+    {
+        if (!CanSeeDispenses(ctx)) return PermissionExtensions.ForbiddenArabic();
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync();
+        await using var head = conn.CreateCommand();
+        head.CommandText = @"
+SELECT v.IssueVoucherID, v.IssueVoucherNo, v.IssueDate, v.IssueStatus, v.PrescriptionRef, v.ReceivedByName, v.ReceiverRelationship,
+       v.Notes, v.TotalCost, p.MedicalRecordNo, p.FullNameAr AS PatientName, doc.FullNameAr AS DoctorName, u.DisplayName AS DispensedBy
+FROM inventory.IssueVouchers v
+LEFT JOIN core.Patients p ON p.PatientID = v.PatientID
+LEFT JOIN core.Staff doc ON doc.StaffID = v.DoctorStaffID
+LEFT JOIN sec.Users u ON u.UserID = v.IssuedByUserID
+WHERE v.IssueVoucherID = @ID AND v.IssueTypeCode = @Type;";
+        head.Parameters.AddWithValue("@ID", id);
+        head.Parameters.AddWithValue("@Type", DirectType);
+        var header = (await ReadAsync(head)).FirstOrDefault();
+        if (header is null) return Results.NotFound(new { success = false, message = "سند الصرف غير موجود" });
+        await using var lines = conn.CreateCommand();
+        lines.CommandText = @"
+SELECT ii.IssueVoucherItemID, itm.ItemCode, itm.ItemNameAr, un.UnitNameAr, ii.Quantity, ii.DoseText, ii.Notes, ii.UnitCost,
+       ii.BatchNoSnapshot AS BatchNo, ii.ExpiryDateSnapshot AS ExpiryDate
+FROM inventory.IssueVoucherItems ii
+INNER JOIN inventory.InventoryItems itm ON itm.InventoryItemID = ii.InventoryItemID
+LEFT JOIN ref.UnitsOfMeasure un ON un.UnitID = itm.UnitID
+WHERE ii.IssueVoucherID = @ID
+ORDER BY ii.IssueVoucherItemID;";
+        lines.Parameters.AddWithValue("@ID", id);
+        var items = await ReadAsync(lines);
+        if (!CanSeeCost(ctx))
+        {
+            header.Remove("totalCost");
+            foreach (var r in items) r.Remove("unitCost");
+        }
+        return Results.Ok(new { success = true, data = new { header, items } });
+    }
+
+    private static async Task<IResult> CreateDispenseAsync(HttpContext ctx, Db db, PharmacyDispenseInput input)
+    {
+        if (!ctx.User.HasPermission("PHARMACY.DISPENSE") && !ctx.User.HasPermission("PHARMACY.MANAGE")) return PermissionExtensions.ForbiddenArabic();
+        var lines = (input.Items ?? []).Where(l => l.InventoryItemId > 0 || l.Quantity != 0).ToArray();
+        var errors = new List<string>();
+        if (input.PatientId <= 0) errors.Add("اختر المريض.");
+        if (input.DoctorStaffId is null or <= 0) errors.Add("اختر الطبيب الواصف.");
+        if (string.IsNullOrWhiteSpace(input.ReceivedByName) || input.ReceivedByName.Trim().Length < 2) errors.Add("اكتب اسم المستلم.");
+        if (lines.Length == 0) errors.Add("أضف صنفا واحدا على الأقل.");
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (lines[i].InventoryItemId <= 0) errors.Add($"السطر {i + 1}: اختر الصنف.");
+            if (lines[i].Quantity <= 0) errors.Add($"السطر {i + 1}: الكمية يجب أن تكون أكبر من صفر.");
+        }
+        if (lines.GroupBy(l => l.InventoryItemId).Any(g => g.Key > 0 && g.Count() > 1)) errors.Add("الصنف مكرر في الوصفة. اجمع الكمية في سطر واحد.");
+        if (errors.Count > 0) return Results.BadRequest(new { success = false, message = string.Join(Environment.NewLine, errors) });
+
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync();
+        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();
+        try
+        {
+            await using var pat = conn.CreateCommand();
+            pat.Transaction = tx;
+            pat.CommandText = "SELECT CurrentTreatmentGroupID FROM core.Patients WHERE PatientID=@ID;";
+            pat.Parameters.AddWithValue("@ID", input.PatientId);
+            await using var patReader = await pat.ExecuteReaderAsync();
+            if (!await patReader.ReadAsync()) throw new BusinessRuleException("المريض غير موجود.");
+            int? groupId = patReader.IsDBNull(0) ? null : Convert.ToInt32(patReader.GetValue(0));
+            await patReader.CloseAsync();
+
+            await using var doc = conn.CreateCommand();
+            doc.Transaction = tx;
+            doc.CommandText = "SELECT COUNT(*) FROM core.Staff WHERE StaffID=@ID;";
+            doc.Parameters.AddWithValue("@ID", input.DoctorStaffId!.Value);
+            if (Convert.ToInt32(await doc.ExecuteScalarAsync()) == 0) throw new BusinessRuleException("الطبيب الواصف غير موجود.");
+
+            var units = new Dictionary<int, int?>();
+            foreach (var line in lines)
+            {
+                await using var chk = conn.CreateCommand();
+                chk.Transaction = tx;
+                chk.CommandText = "SELECT UnitID FROM inventory.InventoryItems WHERE InventoryItemID=@ID AND IsActive=1;";
+                chk.Parameters.AddWithValue("@ID", line.InventoryItemId);
+                var unit = await chk.ExecuteScalarAsync();
+                if (unit is null) throw new BusinessRuleException($"الصنف رقم {line.InventoryItemId} غير موجود أو موقوف.");
+                units[line.InventoryItemId] = unit is DBNull ? null : Convert.ToInt32(unit);
+            }
+
+            var pharmacy = await StockLedger.PharmacyLocationAsync(conn, tx);
+            var issueInput = new IssueVoucherInput(
+                DirectType, input.PatientId, null, input.DoctorStaffId, groupId, pharmacy,
+                "صرف مباشر من الصيدلية" + (string.IsNullOrWhiteSpace(input.Notes) ? "" : " - " + input.Notes.Trim()),
+                lines.Select(l => new IssueVoucherItemInput(l.InventoryItemId, null, Clean(l.DoseText), l.Quantity, units[l.InventoryItemId], null, Clean(l.Notes))).ToArray());
+            var no = await Numbering.NextAsync(conn, "ISSUE_VOUCHER", tx);
+            var id = await OperationsEndpoints.CreateIssueVoucherDraftCoreAsync(conn, tx, ctx, issueInput, no, DirectType, null);
+            await OperationsEndpoints.ApproveIssueVoucherCoreAsync(conn, tx, ctx, id, null);
+
+            await using var upd = conn.CreateCommand();
+            upd.Transaction = tx;
+            upd.CommandText = "UPDATE inventory.IssueVouchers SET ReceivedByName=@Name, ReceiverRelationship=@Rel, PrescriptionRef=@Ref WHERE IssueVoucherID=@ID;";
+            upd.Parameters.AddWithValue("@Name", input.ReceivedByName!.Trim());
+            upd.Parameters.AddWithValue("@Rel", (object?)Clean(input.ReceiverRelationship) ?? DBNull.Value);
+            upd.Parameters.AddWithValue("@Ref", (object?)Clean(input.PrescriptionRef) ?? DBNull.Value);
+            upd.Parameters.AddWithValue("@ID", id);
+            await upd.ExecuteNonQueryAsync();
+
+            await AuditWriter.WriteAsync(conn, ctx, "PHARMACY_DIRECT_DISPENSE", "inventory.IssueVouchers", id.ToString(), null, $"{no} patient={input.PatientId} receiver={input.ReceivedByName!.Trim()}", tx);
+            await tx.CommitAsync();
+            return Results.Ok(new { success = true, message = $"تم الصرف بالسند {no} وخصم الأصناف من رصيد الصيدلية.", data = new { issueVoucherId = id, issueNo = no } });
+        }
+        catch
+        {
+            try { await tx.RollbackAsync(); } catch { }
+            throw;
+        }
+    }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static int UserId(HttpContext ctx) =>
         int.Parse(ctx.User.FindFirst("sub")?.Value ?? ctx.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "0");

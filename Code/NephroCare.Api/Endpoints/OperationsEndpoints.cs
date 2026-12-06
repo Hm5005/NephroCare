@@ -1276,7 +1276,7 @@ ORDER BY TotalQty DESC", fromDate, toDate)
         });
     }
 
-    private static async Task<long> CreateIssueVoucherDraftCoreAsync(SqlConnection conn, SqlTransaction tx, HttpContext ctx, IssueVoucherInput input, string issueNo, string issueTypeCode, long? medicationBagId)
+    internal static async Task<long> CreateIssueVoucherDraftCoreAsync(SqlConnection conn, SqlTransaction tx, HttpContext ctx, IssueVoucherInput input, string issueNo, string issueTypeCode, long? medicationBagId)
     {
         await using var head = conn.CreateCommand();
         head.Transaction = tx;
@@ -1324,7 +1324,7 @@ VALUES (@IssueID, @ItemID, @BatchID, @DoseText, @Qty, @UnitID, @UnitCost, @Notes
         return issueId;
     }
 
-    private static async Task ApproveIssueVoucherCoreAsync(SqlConnection conn, SqlTransaction tx, HttpContext ctx, long issueId, string? notes)
+    internal static async Task ApproveIssueVoucherCoreAsync(SqlConnection conn, SqlTransaction tx, HttpContext ctx, long issueId, string? notes)
     {
         // Row lock: a second approval of the same voucher waits here, then sees APPROVED and stops.
         var status = await StockLedger.LockStatusAsync(conn, tx, "inventory.IssueVouchers", "IssueStatus", "IssueVoucherID", issueId);
