@@ -53,7 +53,8 @@ export function PharmacyPage({ auth }: { auth: AuthState }) {
     { key: 'unitNameAr', label: 'الوحدة' },
     { key: 'usableQty', label: 'الرصيد الصالح', format: (r) => String(num(r.usableQty)) },
     { key: 'reservedQty', label: 'محجوز لشنط مجهزة', format: (r) => String(num(r.reservedQty)) },
-    { key: 'freeQty', label: 'الرصيد الحر', format: (r) => String(num(r.freeQty)) },
+    // A prepared bag can hold more than is left (stock moved or counted out after preparing): show the shortage plainly.
+    { key: 'freeQty', label: 'الرصيد الحر', format: (r) => (num(r.freeQty) < 0 ? `عجز ${-num(r.freeQty)} عن الشنط المجهزة` : String(num(r.freeQty))) },
     { key: 'expiredQty', label: 'منتهي الصلاحية', format: (r) => String(num(r.expiredQty)) },
     { key: 'nearestExpiry', label: 'أقرب صلاحية', format: (r) => r.nearestExpiry ? String(r.nearestExpiry).slice(0, 10) : '-' },
   ]

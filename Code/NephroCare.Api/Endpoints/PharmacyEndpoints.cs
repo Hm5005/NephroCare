@@ -25,7 +25,8 @@ public static class PharmacyEndpoints
 
     private static async Task<IResult> GetStockAsync(HttpContext ctx, Db db, string? search)
     {
-        if (!ctx.User.HasPermission("PHARMACY.VIEW") && !ctx.User.HasPermission("PHARMACY.MANAGE")) return PermissionExtensions.ForbiddenArabic();
+        // The prescribing doctor sees what the pharmacy has (quantities only, no cost) while writing the monthly prescription.
+        if (!ctx.User.HasPermission("PHARMACY.VIEW") && !ctx.User.HasPermission("PHARMACY.MANAGE") && !ctx.User.HasPermission("PHARMACY.MONTHLY_PRESCRIPTION")) return PermissionExtensions.ForbiddenArabic();
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         var pharmacy = await StockLedger.PharmacyLocationAsync(conn, null);

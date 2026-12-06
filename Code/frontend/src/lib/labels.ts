@@ -57,7 +57,7 @@ const COLUMN_LABELS: Record<string, string> = {
 
 // Code values shown in tables and lists (status, priority, movement types...).
 const VALUE_LABELS: Record<string, string> = {
-  ORDERED: 'مطلوب', SAMPLE_COLLECTED: 'سُحبت العينة', IN_PROGRESS: 'قيد التنفيذ', RESULTED: 'صدرت النتيجة', FINAL: 'نهائية',
+  ORDERED: 'مطلوب', SAMPLE_COLLECTED: 'سُحبت العينة', IN_PROGRESS: 'قيد التنفيذ', RESULTED: 'صدرت النتيجة', FINAL: 'نهائية', PROCESSING: 'قيد التنفيذ', REVIEWED: 'تمت المراجعة',
   DRAFT: 'مسودة', APPROVED: 'معتمد', POSTED: 'مرحّل', CANCELLED: 'ملغى', REJECTED: 'مرفوض', PENDING: 'معلّق',
   OPEN: 'مفتوحة', PLANNED: 'مجدولة', COMPLETED: 'مكتملة', ABSENT: 'غياب', WAITING_DOCTOR_APPROVAL: 'بانتظار اعتماد الطبيب',
   EMERGENCY_STOP: 'إيقاف طارئ', PREPARED: 'جاهزة', READY: 'جاهزة', DISPENSED: 'سُلّمت', DELIVERED: 'سُلّمت',

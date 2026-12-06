@@ -26,7 +26,7 @@ const PAGE_ACCESS: Record<Page, string[]> = {
   machines: ['MACHINE.VIEW', 'DEVICE.VIEW'],
   staff: ['STAFF.VIEW'],
   users: ['SECURITY.VIEW'],
-  operations: ['REPORT.VIEW', 'PATIENT.ARCHIVE', 'ARCHIVE.OPEN', 'INFECTION.MANAGE'],
+  operations: ['EMR.VIEW', 'REPORT.VIEW', 'PATIENT.ARCHIVE', 'ARCHIVE.OPEN', 'INFECTION.VIEW', 'INFECTION.MANAGE'],
 }
 
 export function canAccessPage(auth: AuthState, page: Page) {

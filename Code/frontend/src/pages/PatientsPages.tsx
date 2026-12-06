@@ -280,10 +280,12 @@ export function PatientsPage({
           <h2 className="text-xl font-black">قائمة المرضى</h2>
           <p className="mt-1 text-sm text-slate-500">بحث بالاسم أو رقم الملف أو الرقم الوطني أو الهاتف أو المدينة.</p>
         </div>
-        <button onClick={onAdd} className="btn-primary inline-flex items-center gap-2">
-          <Plus className="h-4 w-4" />
-          مريض جديد
-        </button>
+        {auth.permissions.includes('PATIENT.MANAGE') && (
+          <button onClick={onAdd} className="btn-primary inline-flex items-center gap-2">
+            <Plus className="h-4 w-4" />
+            مريض جديد
+          </button>
+        )}
       </div>
       <form className="mt-6 flex gap-2" onSubmit={(event) => { event.preventDefault(); load().catch((err) => setError(err.message)) }}>
         <div className="relative flex-1">
@@ -353,7 +355,7 @@ export function PatientsPage({
                 <button onClick={() => onOpenFile(patient.patientId)} className="rounded-xl bg-sky-600 px-3 py-2 text-xs font-black text-white">الملف الطبي</button>
                 <button onClick={() => onTimeline(patient.patientId)} className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-black text-emerald-700">الخط الزمني</button>
                 <button onClick={() => printFullFile(patient.patientId)} className="rounded-xl bg-indigo-50 px-3 py-2 text-xs font-black text-indigo-700">الملف الكامل</button>
-                <button onClick={() => onEdit(patient.patientId)} className="rounded-xl bg-sky-50 px-3 py-2 text-xs font-black text-sky-700">تعديل</button>
+                {auth.permissions.includes('PATIENT.MANAGE') && <button onClick={() => onEdit(patient.patientId)} className="rounded-xl bg-sky-50 px-3 py-2 text-xs font-black text-sky-700">تعديل</button>}
                 {canManage && (
                   <label className="cursor-pointer rounded-xl bg-violet-50 px-3 py-2 text-xs font-black text-violet-700">
                     رفع صورة

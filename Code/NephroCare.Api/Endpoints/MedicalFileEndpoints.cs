@@ -25,6 +25,11 @@ public static class MedicalFileEndpoints
         var toDate = DateTime.Today.AddDays(1).AddTicks(-1);
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
+        if (!await PatientEndpoints.CanAccessPatientAsync(conn, ctx, patientId))
+        {
+            await AuditWriter.WriteAsync(conn, ctx, "UNAUTHORIZED_MEDICAL_FILE_ACCESS", "core.Patients", patientId.ToString(), null, "رفض فتح ملف مريض خارج مجموعة الطبيب");
+            return PermissionExtensions.ForbiddenArabic();
+        }
         var data = new Dictionary<string, object>();
         var patient = await RowsAsync(conn, @"
 SELECT TOP 1 p.PatientID, p.MedicalRecordNo, p.RegistrationNo, p.NationalNo, p.FullNameAr, p.FullNameEn,

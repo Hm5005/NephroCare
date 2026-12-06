@@ -221,7 +221,18 @@ OFFSET @Skip ROWS FETCH NEXT @Take ROWS ONLY;";
             return PermissionExtensions.ForbiddenArabic();
         }
 
-        var items = await LoadTimelineAsync(conn, id);
+        // Same rule as the medical file: each kind of event only for the users allowed to see that section.
+        bool Any(params string[] codes) => codes.Any(ctx.User.HasPermission);
+        var sessions = Any("SESSION.VIEW", "DOCTOR.WORKSPACE", "EMR.VIEW");
+        var labs = Any("LAB.VIEW", "DOCTOR.WORKSPACE", "EMR.VIEW");
+        var meds = Any("PHARMACY.VIEW", "INVENTORY.VIEW", "DOCTOR.WORKSPACE", "EMR.VIEW");
+        var items = (await LoadTimelineAsync(conn, id)).Where(i => i.EventType switch
+        {
+            "SESSION" or "ATTENDANCE_ABSENCE" => sessions,
+            "LAB_ORDER" or "LAB_RESULT" => labs,
+            "MEDICATION" => meds,
+            _ => true
+        }).ToList();
         return Results.Ok(new { success = true, data = new PatientTimelineResponse(patient, items) });
     }
 
@@ -858,7 +869,8 @@ ORDER BY EventAt DESC;";
         return result;
     }
 
-    private static async Task<bool> CanAccessPatientAsync(SqlConnection conn, HttpContext ctx, int patientId)
+    /// <summary>A doctor without PATIENT.VIEW.ALL sees only the patients of the groups they supervise (used by every patient-level screen).</summary>
+    internal static async Task<bool> CanAccessPatientAsync(SqlConnection conn, HttpContext ctx, int patientId)
     {
         if (!LimitToAssignedPatients(ctx)) return true;
 

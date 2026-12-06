@@ -5,8 +5,18 @@ import { openAuthorizedDocument } from '../lib/shared'
 import type { ApiRow, AuthState, OperationsLookups, PatientTimeline } from '../types'
 import { OfficialReportsPanel } from '../components/OfficialReportsPanel'
 
+type OperationsTab = 'emr' | 'infection' | 'reports' | 'archive'
+
 export function OperationsPage({ auth }: { auth: AuthState }) {
-  const [tab, setTab] = useState<'emr' | 'infection' | 'reports' | 'archive'>('emr')
+  const has = (...codes: string[]) => codes.some((code) => auth.permissions.includes(code))
+  // Each tab shows only for the users whose permission its data needs (a store keeper never sees the EMR).
+  const allowed: Record<OperationsTab, boolean> = {
+    emr: has('EMR.VIEW'),
+    infection: has('INFECTION.VIEW', 'INFECTION.MANAGE'),
+    reports: has('REPORT.VIEW'),
+    archive: has('PATIENT.ARCHIVE', 'ARCHIVE.OPEN'),
+  }
+  const [tab, setTab] = useState<OperationsTab>((['emr', 'infection', 'reports', 'archive'] as const).find((id) => allowed[id]) ?? 'reports')
   const [lookups, setLookups] = useState<OperationsLookups | null>(null)
   const [patientId, setPatientId] = useState<number | ''>('')
   const [clinical, setClinical] = useState<Record<string, ApiRow[]> | null>(null)
@@ -34,17 +44,20 @@ export function OperationsPage({ auth }: { auth: AuthState }) {
     setError('')
     const lookupData = await api<OperationsLookups>('/api/inventory/lookups', {}, auth.token)
     setLookups(lookupData)
-    const selectedPatient = patientId || lookupData.patients[0]?.id || ''
-    if (selectedPatient) {
+    // No automatic first patient: a doctor sees only their own patients, so the user picks one.
+    const selectedPatient = patientId
+    if (selectedPatient && allowed.emr) {
       setPatientId(selectedPatient)
       setClinical(await api<Record<string, ApiRow[]>>(`/api/clinical/patient/${selectedPatient}`, {}, auth.token))
       setEmrTimeline(await api<PatientTimeline>(`/api/patients/${selectedPatient}/timeline`, {}, auth.token))
     }
-    setInfection(await api<Record<string, ApiRow[]>>('/api/infection/dashboard', {}, auth.token))
-    const executive = await api<Record<string, ApiRow[]>>('/api/reports/executive', {}, auth.token)
-    const doctorsActive = await api<ApiRow[]>('/api/reports/doctors-active', {}, auth.token)
-    setReports({ ...executive, doctorsActive })
-    setDocs(await api<ApiRow[]>('/api/archive/documents', {}, auth.token))
+    if (allowed.infection) setInfection(await api<Record<string, ApiRow[]>>('/api/infection/dashboard', {}, auth.token))
+    if (allowed.reports) {
+      const executive = await api<Record<string, ApiRow[]>>('/api/reports/executive', {}, auth.token)
+      const doctorsActive = await api<ApiRow[]>('/api/reports/doctors-active', {}, auth.token)
+      setReports({ ...executive, doctorsActive })
+    }
+    if (allowed.archive) setDocs(await api<ApiRow[]>('/api/archive/documents', {}, auth.token))
   }
 
   useEffect(() => {
@@ -53,10 +66,10 @@ export function OperationsPage({ auth }: { auth: AuthState }) {
   }, [])
 
   useEffect(() => {
-    if (!patientId) return
+    if (!patientId || !allowed.emr) return
     api<Record<string, ApiRow[]>>(`/api/clinical/patient/${patientId}`, {}, auth.token).then(setClinical).catch((err) => setError(err.message))
     api<PatientTimeline>(`/api/patients/${patientId}/timeline`, {}, auth.token).then(setEmrTimeline).catch((err) => setError(err.message))
-  }, [auth.token, patientId])
+  }, [auth.token, patientId, allowed.emr])
 
   const notify = async (text: string, action: () => Promise<unknown>) => {
     setMessage('')
@@ -87,12 +100,12 @@ export function OperationsPage({ auth }: { auth: AuthState }) {
     setDocIsSigned(false)
   }
 
-  const tabs = [
+  const tabs = ([
     ['emr', 'EMR السريري'],
     ['infection', 'مكافحة العدوى'],
     ['reports', 'التقارير'],
     ['archive', 'الأرشفة'],
-  ] as const
+  ] as const).filter(([id]) => allowed[id])
 
   return (
     <div className="grid gap-6">
@@ -108,19 +121,19 @@ export function OperationsPage({ auth }: { auth: AuthState }) {
         {error && <div className="mt-4 rounded-2xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
       </Panel>
 
-      {tab === 'emr' && <ClinicalEmrScreen auth={auth} lookups={lookups} patientId={patientId} setPatientId={setPatientId} clinical={clinical} timeline={emrTimeline} diagnosisName={diagnosisName} setDiagnosisName={setDiagnosisName} diagnosisType={diagnosisType} setDiagnosisType={setDiagnosisType} chiefComplaint={chiefComplaint} setChiefComplaint={setChiefComplaint} clinicalFindings={clinicalFindings} setClinicalFindings={setClinicalFindings} visitNotes={visitNotes} setVisitNotes={setVisitNotes} nextVisitDate={nextVisitDate} setNextVisitDate={setNextVisitDate} notify={notify} />}
+      {tab === 'emr' && allowed.emr && <ClinicalEmrScreen auth={auth} lookups={lookups} patientId={patientId} setPatientId={setPatientId} clinical={clinical} timeline={emrTimeline} diagnosisName={diagnosisName} setDiagnosisName={setDiagnosisName} diagnosisType={diagnosisType} setDiagnosisType={setDiagnosisType} chiefComplaint={chiefComplaint} setChiefComplaint={setChiefComplaint} clinicalFindings={clinicalFindings} setClinicalFindings={setClinicalFindings} visitNotes={visitNotes} setVisitNotes={setVisitNotes} nextVisitDate={nextVisitDate} setNextVisitDate={setNextVisitDate} notify={notify} />}
 
-      {tab === 'emr' && <div className="grid gap-6 xl:grid-cols-[420px_1fr]"><Panel><h3 className="mb-4 text-lg font-black">ملف المريض السريري</h3><label className="field">المريض<select className="input" value={patientId} onChange={(e) => setPatientId(Number(e.target.value) || '')}><option value="">اختر المريض</option>{lookups?.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><form className="mt-5 grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ التشخيص', () => api('/api/clinical/diagnoses', { method: 'POST', body: JSON.stringify({ patientId, diagnosisName, diagnosisType: 'PRIMARY', diagnosedAt: new Date().toISOString().slice(0, 10) }) }, auth.token)) }}><input className="input" value={diagnosisName} onChange={(e) => setDiagnosisName(e.target.value)} placeholder="التشخيص الأساسي أو المصاحب" /><button className="btn-primary">حفظ التشخيص</button></form><form className="mt-5 grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ الزيارة السريرية', () => api('/api/clinical/visits', { method: 'POST', body: JSON.stringify({ patientId, visitDateTime: new Date().toISOString(), visitType: 'FOLLOW_UP', doctorStaffId: auth.user.staffId, doctorNotes: visitNotes, recommendations: visitNotes }) }, auth.token)) }}><textarea className="input min-h-24" value={visitNotes} onChange={(e) => setVisitNotes(e.target.value)} placeholder="ملاحظات الطبيب والتوصيات العلاجية" /><button className="btn-primary">حفظ زيارة / تدخل طبي</button></form></Panel><Panel><SectionRows title="التشخيصات" rows={clinical?.diagnoses ?? []} /><SectionRows title="الزيارات والتدخلات" rows={clinical?.visits ?? []} /><SectionRows title="الأدوية الحالية" rows={clinical?.currentMedications ?? []} /></Panel></div>}
-
-
+      {tab === 'emr' && allowed.emr && <div className="grid gap-6 xl:grid-cols-[420px_1fr]"><Panel><h3 className="mb-4 text-lg font-black">ملف المريض السريري</h3><label className="field">المريض<select className="input" value={patientId} onChange={(e) => setPatientId(Number(e.target.value) || '')}><option value="">اختر المريض</option>{lookups?.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><form className="mt-5 grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ التشخيص', () => api('/api/clinical/diagnoses', { method: 'POST', body: JSON.stringify({ patientId, diagnosisName, diagnosisType: 'PRIMARY', diagnosedAt: new Date().toISOString().slice(0, 10) }) }, auth.token)) }}><input className="input" value={diagnosisName} onChange={(e) => setDiagnosisName(e.target.value)} placeholder="التشخيص الأساسي أو المصاحب" /><button className="btn-primary">حفظ التشخيص</button></form><form className="mt-5 grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ الزيارة السريرية', () => api('/api/clinical/visits', { method: 'POST', body: JSON.stringify({ patientId, visitDateTime: new Date().toISOString(), visitType: 'FOLLOW_UP', doctorStaffId: auth.user.staffId, doctorNotes: visitNotes, recommendations: visitNotes }) }, auth.token)) }}><textarea className="input min-h-24" value={visitNotes} onChange={(e) => setVisitNotes(e.target.value)} placeholder="ملاحظات الطبيب والتوصيات العلاجية" /><button className="btn-primary">حفظ زيارة / تدخل طبي</button></form></Panel><Panel><SectionRows title="التشخيصات" rows={clinical?.diagnoses ?? []} /><SectionRows title="الزيارات والتدخلات" rows={clinical?.visits ?? []} /><SectionRows title="الأدوية الحالية" rows={clinical?.currentMedications ?? []} /></Panel></div>}
 
 
-      {tab === 'infection' && <div className="grid gap-6 xl:grid-cols-[420px_1fr]"><Panel><h3 className="mb-4 text-lg font-black">فحص ومتابعة العدوى</h3><form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ فحص العدوى', () => api('/api/infection/screenings', { method: 'POST', body: JSON.stringify({ patientId: screeningPatientId, screeningDate: new Date().toISOString().slice(0, 10), hivResult: 'NEGATIVE', hcvResult: 'NEGATIVE', hbvResult: 'NEGATIVE' }) }, auth.token)) }}><select className="input" value={screeningPatientId} onChange={(e) => setScreeningPatientId(Number(e.target.value) || '')}><option value="">اختر المريض</option>{lookups?.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn-primary">تسجيل فحص سلبي</button></form></Panel><Panel><SectionRows title="تصنيف العدوى آخر 30 يوم" rows={infection?.byType ?? []} /><SectionRows title="فحوصات العدوى" rows={infection?.screenings ?? []} /></Panel></div>}
 
-      {tab === 'reports' && <OfficialReportsPanel auth={auth} />}
-      {tab === 'reports' && <Panel><SectionRows title="متابعة الأطباء والحالات النشطة" rows={reports?.doctorsActive ?? []} /><SectionRows title="تقارير سكانية" rows={reports?.population ?? []} /><SectionRows title="الجلسات الشهرية" rows={reports?.sessionMonthly ?? []} /><SectionRows title="التحاليل الحرجة" rows={reports?.labCritical ?? []} /></Panel>}
 
-      {tab === 'archive' && (
+      {tab === 'infection' && allowed.infection && <div className="grid gap-6 xl:grid-cols-[420px_1fr]"><Panel><h3 className="mb-4 text-lg font-black">فحص ومتابعة العدوى</h3><form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); notify('تم حفظ فحص العدوى', () => api('/api/infection/screenings', { method: 'POST', body: JSON.stringify({ patientId: screeningPatientId, screeningDate: new Date().toISOString().slice(0, 10), hivResult: 'NEGATIVE', hcvResult: 'NEGATIVE', hbvResult: 'NEGATIVE' }) }, auth.token)) }}><select className="input" value={screeningPatientId} onChange={(e) => setScreeningPatientId(Number(e.target.value) || '')}><option value="">اختر المريض</option>{lookups?.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="btn-primary">تسجيل فحص سلبي</button></form></Panel><Panel><SectionRows title="تصنيف العدوى آخر 30 يوم" rows={infection?.byType ?? []} /><SectionRows title="فحوصات العدوى" rows={infection?.screenings ?? []} /></Panel></div>}
+
+      {tab === 'reports' && allowed.reports && <OfficialReportsPanel auth={auth} />}
+      {tab === 'reports' && allowed.reports && <Panel><SectionRows title="متابعة الأطباء والحالات النشطة" rows={reports?.doctorsActive ?? []} /><SectionRows title="تقارير سكانية" rows={reports?.population ?? []} /><SectionRows title="الجلسات الشهرية" rows={reports?.sessionMonthly ?? []} /><SectionRows title="التحاليل الحرجة" rows={reports?.labCritical ?? []} /></Panel>}
+
+      {tab === 'archive' && allowed.archive && (
         <div className="grid gap-6 xl:grid-cols-[420px_1fr]">
           <Panel>
             <h3 className="mb-4 text-lg font-black">الأرشفة الإلكترونية</h3>

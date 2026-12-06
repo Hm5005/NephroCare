@@ -90,6 +90,11 @@ public static class OperationsEndpoints
         if (!ctx.User.HasPermission("EMR.VIEW")) return PermissionExtensions.ForbiddenArabic();
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
+        if (!await PatientEndpoints.CanAccessPatientAsync(conn, ctx, patientId))
+        {
+            await AuditWriter.WriteAsync(conn, ctx, "UNAUTHORIZED_EMR_ACCESS", "core.Patients", patientId.ToString(), null, "رفض فتح EMR مريض خارج مجموعة الطبيب");
+            return PermissionExtensions.ForbiddenArabic();
+        }
 
         return Results.Ok(new
         {
@@ -129,6 +134,7 @@ ORDER BY UploadedAt DESC", patientId)
 
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
+        if (!await PatientEndpoints.CanAccessPatientAsync(conn, ctx, input.PatientId)) return PermissionExtensions.ForbiddenArabic();
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = @"
 DECLARE @VisitNo NVARCHAR(50) = N'V' + FORMAT(SYSDATETIME(), N'yyyyMMddHHmmss');
@@ -160,6 +166,7 @@ VALUES
 
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
+        if (!await PatientEndpoints.CanAccessPatientAsync(conn, ctx, input.PatientId)) return PermissionExtensions.ForbiddenArabic();
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = @"
 INSERT INTO clinical.PatientDiagnoses
@@ -179,7 +186,8 @@ VALUES (@PatientID, @DiagnosisCode, @DiagnosisName, @DiagnosisType, @DiagnosedAt
 
     private static async Task<IResult> GetInventoryLookupsAsync(HttpContext ctx, Db db)
     {
-        if (!ctx.User.HasPermission("INVENTORY.VIEW") && !ctx.User.HasPermission("PHARMACY.VIEW")) return PermissionExtensions.ForbiddenArabic();
+        // Patients, items, units and stores: also needed by the doctor writing monthly prescriptions and by the EMR screen.
+        if (!new[] { "INVENTORY.VIEW", "PHARMACY.VIEW", "PHARMACY.MONTHLY_PRESCRIPTION", "EMR.VIEW" }.Any(ctx.User.HasPermission)) return PermissionExtensions.ForbiddenArabic();
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();
         return Results.Ok(new

@@ -54,7 +54,7 @@ INSERT INTO sec.RolePermissions (RoleID, PermissionID)
 SELECT @Store, p.PermissionID
 FROM sec.Permissions p
 WHERE p.IsActive = 1
-  AND (p.PermissionCode LIKE N'INVENTORY.%' OR p.PermissionCode IN (N'ALERT.VIEW', N'DASHBOARD.VIEW', N'REPORT.VIEW'))
+  AND (p.PermissionCode LIKE N'INVENTORY.%' OR p.PermissionCode IN (N'ALERT.VIEW', N'DASHBOARD.VIEW'))
   AND NOT EXISTS (SELECT 1 FROM sec.RolePermissions rp WHERE rp.RoleID = @Store AND rp.PermissionID = p.PermissionID);
 GO
 

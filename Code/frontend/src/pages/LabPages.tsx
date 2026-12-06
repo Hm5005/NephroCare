@@ -279,7 +279,7 @@ export function LabOrdersPage({ auth, criticalOnly, onAdd, onEdit }: { auth: Aut
                   <td>{valueLabel(order.priorityCode)}</td>
                   <td>
                     <div className="flex flex-wrap gap-2">
-                      <button onClick={() => onEdit(order.labOrderId)} className="rounded-xl bg-sky-50 px-3 py-2 text-xs font-black text-sky-700">فتح وتعديل</button>
+                      <button onClick={() => onEdit(order.labOrderId)} className="rounded-xl bg-sky-50 px-3 py-2 text-xs font-black text-sky-700">{auth.permissions.includes('LAB.RESULTS') ? 'فتح وتعديل' : 'عرض'}</button>
                       <button onClick={() => printMany([order.labOrderId])} className="rounded-xl bg-slate-100 px-3 py-2 text-xs font-black text-slate-700">طباعة</button>
                       {canManage && <button onClick={() => cancelOrder(order.labOrderId)} className="rounded-xl bg-red-50 px-3 py-2 text-xs font-black text-red-700">إلغاء</button>}
                     </div>
@@ -737,11 +737,11 @@ function UrineEsForm({
 
           <div className="grid gap-2">
             <select className="input" value={resultStatus} onChange={(e) => setResultStatus(e.target.value)}>
-              <option value="DRAFT">Draft</option>
-              <option value="PROCESSING">Processing</option>
-              <option value="FINAL">Final</option>
-              <option value="REVIEWED">Reviewed</option>
-              <option value="APPROVED">Approved</option>
+              <option value="DRAFT">مسودة</option>
+              <option value="PROCESSING">قيد التنفيذ</option>
+              <option value="FINAL">نهائية</option>
+              <option value="REVIEWED">تمت المراجعة</option>
+              <option value="APPROVED">معتمدة</option>
             </select>
             <button type="button" onClick={() => save(resultStatus)} className="btn-primary">حفظ النتيجة</button>
             {auth.permissions.includes('LAB.RESULT.APPROVE') && <button type="button" onClick={() => save('APPROVED')} className="btn-secondary">اعتماد بتوقيع إلكتروني</button>}
@@ -1125,11 +1125,11 @@ function CompositeSidePanel({
       </UrineCard>
       <div className="grid gap-2">
         <select className="input" value={resultStatus} onChange={(e) => setResultStatus(e.target.value)}>
-          <option value="DRAFT">Draft</option>
-          <option value="PROCESSING">Processing</option>
-          <option value="FINAL">Final</option>
-          <option value="REVIEWED">Reviewed</option>
-          <option value="APPROVED">Approved</option>
+          <option value="DRAFT">مسودة</option>
+          <option value="PROCESSING">قيد التنفيذ</option>
+          <option value="FINAL">نهائية</option>
+          <option value="REVIEWED">تمت المراجعة</option>
+          <option value="APPROVED">معتمدة</option>
         </select>
         <button type="button" onClick={() => onSave(resultStatus)} className="btn-primary">حفظ النتيجة</button>
         <button type="button" onClick={() => onSave('APPROVED')} className="btn-secondary">اعتماد بتوقيع إلكتروني</button>

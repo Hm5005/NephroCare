@@ -66,7 +66,9 @@ function bagPrintHtml(header: ApiRow, items: ApiRow[]) {
 export function MedicationBagsPage({ auth }: { auth: AuthState }) {
   const canManage = auth.permissions.includes('PHARMACY.MANAGE')
   const canRx = auth.permissions.includes('PHARMACY.MONTHLY_PRESCRIPTION') || canManage
-  const [tab, setTab] = useState<BagTab>('board')
+  // The prescribing doctor works only on the monthly prescriptions; the bags themselves are the pharmacy's.
+  const canBags = auth.permissions.includes('PHARMACY.VIEW') || canManage
+  const [tab, setTab] = useState<BagTab>(canBags ? 'board' : 'prescriptions')
   const [bags, setBags] = useState<ApiRow[]>([])
   const [dueBags, setDueBags] = useState<ApiRow[]>([])
   const [stock, setStock] = useState<ApiRow[]>([])
@@ -85,8 +87,8 @@ export function MedicationBagsPage({ auth }: { auth: AuthState }) {
 
   const load = async () => {
     const [bagRows, due, stockData, lookups] = await Promise.all([
-      api<ApiRow[]>(`/api/pharmacy/bags?year=${period.year}&month=${period.month}`, {}, auth.token),
-      api<ApiRow[]>('/api/pharmacy/bags/due', {}, auth.token),
+      canBags ? api<ApiRow[]>(`/api/pharmacy/bags?year=${period.year}&month=${period.month}`, {}, auth.token) : Promise.resolve([] as ApiRow[]),
+      canBags ? api<ApiRow[]>('/api/pharmacy/bags/due', {}, auth.token) : Promise.resolve([] as ApiRow[]),
       api<{ items: ApiRow[] }>('/api/pharmacy/stock', {}, auth.token),
       api<OperationsLookups>('/api/inventory/lookups', {}, auth.token),
     ])
@@ -210,9 +212,9 @@ export function MedicationBagsPage({ auth }: { auth: AuthState }) {
   }
 
   const tabs: Array<[BagTab, string, boolean]> = [
-    ['board', 'لوحة الشهر', true],
+    ['board', 'لوحة الشهر', canBags],
     ['create', 'إنشاء شنطة وأصنافها', canManage],
-    ['list', 'قائمة الشنط', true],
+    ['list', 'قائمة الشنط', canBags],
     ['prescriptions', 'الوصفات الشهرية', canRx],
   ]
   const monthOptions = Array.from({ length: 12 }, (_, i) => i + 1)
