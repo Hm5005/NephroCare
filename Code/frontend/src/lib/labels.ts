@@ -73,8 +73,15 @@ export function isTechnicalColumn(key: string) {
   return /ID$/.test(key) && key !== 'entityID'
 }
 
+// Medical file columns.
+const MORE_LABELS: Record<string, string> = {
+  fullNameEn: 'الاسم (إنجليزي)', cityNameAr: 'المدينة', contactPersonName: 'شخص التواصل', emergencyPhone: 'هاتف الطوارئ',
+  infectionStatus: 'حالة العدوى', registrationDate: 'تاريخ التسجيل', preWeight_Kg: 'الوزن قبل (كجم)', postWeight_Kg: 'الوزن بعد (كجم)',
+  preBloodPressure: 'الضغط قبل', postBloodPressure: 'الضغط بعد', sessionNotes: 'ملاحظات الجلسة', quantity: 'الكمية', changeReason: 'السبب',
+}
+
 export function columnLabel(key: string) {
-  return COLUMN_LABELS[key] ?? key
+  return COLUMN_LABELS[key] ?? MORE_LABELS[key] ?? key
 }
 
 /** Translates code values such as RESULTED or ROUTINE; anything else is returned unchanged. */

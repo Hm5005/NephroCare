@@ -20,6 +20,7 @@ const NursingDailyWorkspacePage = lazy(() => import('./pages/NursingPage').then(
 const OperationsPage = lazy(() => import('./pages/OperationsPage').then((m) => ({ default: m.OperationsPage })))
 const PatientsPage = lazy(() => import('./pages/PatientsPages').then((m) => ({ default: m.PatientsPage })))
 const PatientFormPage = lazy(() => import('./pages/PatientsPages').then((m) => ({ default: m.PatientFormPage })))
+const PatientFilePage = lazy(() => import('./pages/PatientFilePage').then((m) => ({ default: m.PatientFilePage })))
 const PatientTimelinePage = lazy(() => import('./pages/PatientsPages').then((m) => ({ default: m.PatientTimelinePage })))
 const SessionsPage = lazy(() => import('./pages/SessionsPages').then((m) => ({ default: m.SessionsPage })))
 const SessionFormPage = lazy(() => import('./pages/SessionsPages').then((m) => ({ default: m.SessionFormPage })))
@@ -139,18 +140,20 @@ function App() {
   const openSession = (id: number | null) => navigate(routeOf('sessionForm', id))
   const openPatient = (id: number | null) => navigate(routeOf('patientForm', id))
   const openTimeline = (id: number) => navigate(routeOf('patientTimeline', id))
+  const openFile = (id: number) => navigate(routeOf('patientFile', id))
   const openLab = (id: number | null, sessionId: number | null = null) => navigate(routeOf('labForm', id, sessionId))
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
       <DialogHost />
-      <AppShell auth={auth} page={currentPage} setPage={setPage} logout={logout} onUpdateUser={updateAuthUser} canGoBack={depth > 0} goBack={goBack} onOpenPatient={(id) => openPatient(id)}>
+      <AppShell auth={auth} page={currentPage} setPage={setPage} logout={logout} onUpdateUser={updateAuthUser} canGoBack={depth > 0} goBack={goBack} onOpenPatient={(id) => openFile(id)}>
         <Suspense fallback={<p className="rounded-2xl bg-white p-6 text-center text-sm font-bold text-slate-500">جاري تحميل الشاشة...</p>}>
           {currentPage === 'dashboard' && <Dashboard auth={auth} onDrilldown={drill} onSessionEdit={openSession} />}
           {currentPage === 'enterprise' && <EnterpriseOperationsPage auth={auth} onNavigate={drill} />}
           {currentPage === 'doctor' && <DoctorClinicalWorkspacePage auth={auth} onPatientTimeline={openTimeline} onSessionEdit={openSession} onLabEdit={(id, sessionId) => openLab(id, sessionId ?? null)} />}
           {currentPage === 'nursing' && <NursingDailyWorkspacePage auth={auth} onSessionEdit={openSession} />}
-          {currentPage === 'patients' && <PatientsPage auth={auth} initialFilters={drilldown.patients} onAdd={() => openPatient(null)} onEdit={openPatient} onTimeline={openTimeline} />}
+          {currentPage === 'patients' && <PatientsPage auth={auth} initialFilters={drilldown.patients} onAdd={() => openPatient(null)} onEdit={openPatient} onTimeline={openTimeline} onOpenFile={openFile} />}
+          {currentPage === 'patientFile' && <PatientFilePage key={route.id ?? 0} auth={auth} patientId={route.id} onBack={() => setPage('patients')} onEdit={openPatient} onTimeline={openTimeline} />}
           {currentPage === 'patientForm' && <PatientFormPage key={route.id ?? 'new'} auth={auth} patientId={route.id} onBack={() => setPage('patients')} />}
           {currentPage === 'patientTimeline' && <PatientTimelinePage key={route.id ?? 0} auth={auth} patientId={route.id} onBack={() => setPage('patients')} />}
           {currentPage === 'sessions' && <SessionsPage auth={auth} initialDate={drilldown.sessionsDate} onAdd={() => openSession(null)} onEdit={openSession} />}

@@ -115,7 +115,8 @@ public sealed record SaveUrineEsRequest(
     string? ResultStatus,
     string? InterpretationText,
     string? RecommendationText,
-    IReadOnlyCollection<SaveLabComponentValue> Components);
+    IReadOnlyCollection<SaveLabComponentValue> Components,
+    string? EditReason = null);
 
 public sealed record SaveLabComponentValue(
     int LabTestComponentId,
@@ -136,7 +137,7 @@ public sealed record LabOrderAdjustRequest(
     string? ClinicalNotes,
     string? Notes);
 
-public sealed record SaveLabResultsRequest(IReadOnlyCollection<LabResultInput> Results);
+public sealed record SaveLabResultsRequest(IReadOnlyCollection<LabResultInput> Results, string? EditReason = null);
 
 public sealed record LabResultInput(
     long LabOrderTestId,

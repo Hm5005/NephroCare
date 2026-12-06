@@ -50,7 +50,7 @@ ORDER BY ds.SessionDate DESC, ds.DialysisSessionID DESC"));
         return Results.Ok(new { success = true, data });
     }
 
-    private static async Task<IResult> GetOrdersAsync(HttpContext ctx, Db db, string? search, string? status, bool? criticalOnly)
+    private static async Task<IResult> GetOrdersAsync(HttpContext ctx, Db db, string? search, string? status, bool? criticalOnly, DateOnly? from, DateOnly? to)
     {
         if (!ctx.User.HasPermission("LAB.VIEW")) return PermissionExtensions.ForbiddenArabic();
 
@@ -72,6 +72,8 @@ LEFT JOIN lab.LabResults r ON r.LabOrderTestID = ot.LabOrderTestID
 WHERE (@Status IS NULL OR o.OrderStatus = @Status)
   AND (@Search IS NULL OR p.FullNameAr LIKE @Like OR p.MedicalRecordNo LIKE @Like OR o.LabOrderNo LIKE @Like)
   AND (@CriticalOnly IS NULL OR EXISTS (SELECT 1 FROM lab.LabResults cr WHERE cr.LabOrderID = o.LabOrderID AND cr.IsCritical = 1))
+  AND (@From IS NULL OR o.OrderedAt >= @From)
+  AND (@To IS NULL OR o.OrderedAt < DATEADD(day, 1, @To))
 GROUP BY o.LabOrderID, o.LabOrderNo, o.PatientNameSnapshot, p.FullNameAr, o.PatientMedicalRecordNoSnapshot,
          p.MedicalRecordNo, ds.SessionNo, o.OrderedAt, o.OrderStatus, o.PriorityCode
 ORDER BY o.OrderedAt DESC;";
@@ -80,6 +82,8 @@ ORDER BY o.OrderedAt DESC;";
         cmd.Parameters.AddWithValue("@Like", $"%{term}%");
         cmd.Parameters.AddWithValue("@Status", string.IsNullOrWhiteSpace(status) ? DBNull.Value : status.Trim());
         cmd.Parameters.AddWithValue("@CriticalOnly", criticalOnly == true ? 1 : DBNull.Value);
+        cmd.Parameters.AddWithValue("@From", from.HasValue ? from.Value.ToDateTime(TimeOnly.MinValue) : DBNull.Value);
+        cmd.Parameters.AddWithValue("@To", to.HasValue ? to.Value.ToDateTime(TimeOnly.MinValue) : DBNull.Value);
 
         var result = new List<LabOrderListItem>();
         await using var reader = await cmd.ExecuteReaderAsync();
@@ -206,6 +210,8 @@ ORDER BY o.OrderedAt DESC;";
         await using var tx = await conn.BeginTransactionAsync();
         try
         {
+            var blocked = await GuardApprovedEditAsync(ctx, conn, (SqlTransaction)tx, id, null, request.EditReason);
+            if (blocked is not null) { await tx.RollbackAsync(); return blocked; }
             foreach (var item in request.Results)
                 await UpsertResultAsync(conn, (SqlTransaction)tx, id, item, GetUserId(ctx));
 
@@ -221,7 +227,7 @@ WHERE LabOrderID = @LabOrderID;";
             await SyncInfectionResultsFromLabOrderAsync(conn, (SqlTransaction)tx, ctx, id, approveOnly: false);
             await AuditWriter.WriteAsync(conn, ctx, "LAB_RESULTS_SAVE", "lab.LabOrders", id.ToString(), null, $"Results={request.Results.Count}", (SqlTransaction)tx);
             await tx.CommitAsync();
-            return Results.Ok(new { success = true, message = "تم حفظ نتائج التحاليل" });
+            return Results.Ok(new { success = true, message = ctx.Items.ContainsKey("LabApprovedEdit") ? "تم حفظ التعديل وسُجل في سجل التدقيق، والنتيجة الآن بانتظار إعادة الاعتماد" : "تم حفظ نتائج التحاليل" });
         }
         catch
         {
@@ -245,6 +251,9 @@ WHERE LabOrderID = @LabOrderID;";
                 await tx.RollbackAsync();
                 return Results.NotFound(new { success = false, message = "تحليل Urine E/S غير موجود في هذا الطلب" });
             }
+            var blocked = await GuardApprovedEditAsync(ctx, conn, (SqlTransaction)tx, id, orderTest.Value.LabOrderTestId, request.EditReason)
+                          ?? GuardSelfApproval(ctx, request.ResultStatus);
+            if (blocked is not null) { await tx.RollbackAsync(); return blocked; }
 
             var defs = await LoadComponentDefinitionsAsync(conn, (SqlTransaction)tx, orderTest.Value.LabTestId);
             var values = request.Components.ToDictionary(x => x.LabTestComponentId);
@@ -329,6 +338,9 @@ WHERE LabOrderID = @LabOrderID;";
                 await tx.RollbackAsync();
                 return Results.NotFound(new { success = false, message = $"التحليل المركب {normalizedCode} غير موجود في هذا الطلب" });
             }
+            var blocked = await GuardApprovedEditAsync(ctx, conn, (SqlTransaction)tx, id, orderTest.Value.LabOrderTestId, request.EditReason)
+                          ?? GuardSelfApproval(ctx, request.ResultStatus);
+            if (blocked is not null) { await tx.RollbackAsync(); return blocked; }
 
             var defs = await LoadComponentDefinitionsAsync(conn, (SqlTransaction)tx, orderTest.Value.LabTestId);
             var values = request.Components.ToDictionary(x => x.LabTestComponentId);
@@ -397,9 +409,45 @@ WHERE LabOrderID = @LabOrderID;";
         }
     }
 
+    /// <summary>
+    /// Approved results are locked. Correcting one needs LAB.RESULT.EDIT_APPROVED and a written reason;
+    /// the values before the change, the reason and the user go to the audit log.
+    /// Returns a response to send back when the save must not go ahead, otherwise null.
+    /// </summary>
+    private static async Task<IResult?> GuardApprovedEditAsync(HttpContext ctx, SqlConnection conn, SqlTransaction tx, long orderId, long? orderTestId, string? reason)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = @"
+SELECT r.LabResultID, r.LabOrderTestID, r.NumericValue, r.TextValue, r.IsCritical
+FROM lab.LabResults r WITH (UPDLOCK, HOLDLOCK)
+WHERE r.LabOrderID = @OrderID AND r.ResultStatus = N'APPROVED' AND (@TestID IS NULL OR r.LabOrderTestID = @TestID);";
+        cmd.Parameters.AddWithValue("@OrderID", orderId);
+        cmd.Parameters.AddWithValue("@TestID", (object?)orderTestId ?? DBNull.Value);
+        var before = new List<string>();
+        await using (var reader = await cmd.ExecuteReaderAsync())
+            while (await reader.ReadAsync())
+                before.Add($"result {reader.GetInt64(0)} test {reader.GetInt64(1)}: {(reader.IsDBNull(2) ? "" : reader.GetDecimal(2).ToString("0.####"))} {(reader.IsDBNull(3) ? "" : reader.GetString(3))}{(!reader.IsDBNull(4) && reader.GetBoolean(4) ? " [critical]" : "")}");
+        if (before.Count == 0) return null;
+        if (!ctx.User.HasPermission("LAB.RESULT.EDIT_APPROVED"))
+            return Results.BadRequest(new { success = false, message = "النتيجة معتمدة ولا يمكن تعديلها. تعديل النتيجة المعتمدة يحتاج صلاحية «تعديل نتيجة تحليل معتمدة»." });
+        if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 5)
+            return Results.BadRequest(new { success = false, code = "EDIT_REASON_REQUIRED", message = "هذه النتيجة معتمدة. اكتب سبب التعديل (5 أحرف على الأقل) ليُسجل في سجل التدقيق." });
+        await AuditWriter.WriteAsync(conn, ctx, "LAB_APPROVED_RESULT_EDIT", "lab.LabOrders", orderId.ToString(),
+            string.Join(" | ", before), "السبب: " + reason.Trim(), tx);
+        ctx.Items["LabApprovedEdit"] = true;
+        return null;
+    }
+
+    /// <summary>Saving a result as APPROVED is an approval: it needs the approve permission.</summary>
+    private static IResult? GuardSelfApproval(HttpContext ctx, string? status) =>
+        string.Equals(status?.Trim(), "APPROVED", StringComparison.OrdinalIgnoreCase) && !ctx.User.HasPermission("LAB.RESULT.APPROVE")
+            ? Results.BadRequest(new { success = false, message = "حفظ النتيجة كمعتمدة يحتاج صلاحية اعتماد نتائج التحاليل. احفظها نهائية واطلب اعتمادها." })
+            : null;
+
     private static async Task<IResult> ApproveOrderResultsAsync(HttpContext ctx, Db db, long id)
     {
-        if (!ctx.User.HasPermission("LAB.RESULTS")) return PermissionExtensions.ForbiddenArabic();
+        if (!ctx.User.HasPermission("LAB.RESULT.APPROVE")) return PermissionExtensions.ForbiddenArabic();
 
         await using var conn = db.CreateConnection();
         await conn.OpenAsync();

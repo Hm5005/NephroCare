@@ -108,6 +108,19 @@ app.Use(async (ctx, next) =>
         ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
         await ctx.Response.WriteAsJsonAsync(new { success = false, message = ex.Message });
     }
+    // Database rules (triggers raise Arabic messages with RAISERROR/THROW) and duplicate keys are also the
+    // user's to fix: show the rule, never the raw SQL error.
+    catch (Microsoft.Data.SqlClient.SqlException ex) when (!ctx.Response.HasStarted && (ex.Number >= 50000 || ex.Number is 2601 or 2627 or 547))
+    {
+        var message = ex.Number switch
+        {
+            2601 or 2627 => "القيمة مسجلة من قبل (رقم أو رمز مكرر).",
+            547 => "لا يمكن تنفيذ العملية لأنها تخالف ارتباط البيانات (سجل مرتبط أو غير موجود).",
+            _ => ex.Errors.Count > 0 ? ex.Errors[0].Message : ex.Message
+        };
+        ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await ctx.Response.WriteAsJsonAsync(new { success = false, message });
+    }
 });
 
 app.MapGet("/api/health", () => Results.Ok(new { success = true, message = "NephroCare API is running" }));
@@ -122,6 +135,7 @@ app.MapDoctorEndpoints();
 app.MapOperationsEndpoints();
 app.MapPharmacyEndpoints();
 app.MapLocationEndpoints();
+app.MapMedicalFileEndpoints();
 app.MapEnterpriseEndpoints();
 
 // Any other non-API address opens the web app (the screens use #/ links, so this is mostly the bare address).

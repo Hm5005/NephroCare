@@ -25,6 +25,8 @@ export function routeToHash(route: Route): string {
       return `#/sessions/${route.id ?? 'new'}`
     case 'patientForm':
       return `#/patients/${route.id ?? 'new'}`
+    case 'patientFile':
+      return `#/patients/${route.id ?? ''}/file`
     case 'patientTimeline':
       return `#/patients/${route.id ?? ''}/timeline`
     case 'labForm':
@@ -46,6 +48,7 @@ export function parseHash(hash: string): Route | null {
   const [head, second, third] = parts
 
   if (head === 'sessions' && second) return { page: 'sessionForm', id: num(second), sessionId: null }
+  if (head === 'patients' && second && third === 'file') return num(second) ? { page: 'patientFile', id: num(second), sessionId: null } : null
   if (head === 'patients' && second && third === 'timeline') return num(second) ? { page: 'patientTimeline', id: num(second), sessionId: null } : null
   if (head === 'patients' && second) return { page: 'patientForm', id: num(second), sessionId: null }
   if (head === 'additions') return { page: 'additions', id: num(third), sessionId: null, tab: second ?? null }

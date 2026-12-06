@@ -180,6 +180,7 @@ export function AppShell({
   const activeParent: Partial<Record<Page, Page>> = {
     patientForm: 'patients',
     patientTimeline: 'patients',
+    patientFile: 'patients',
     sessionForm: 'sessions',
     labForm: 'lab',
   }
@@ -197,6 +198,7 @@ export function AppShell({
     patients: 'إدارة المرضى EMR',
     patientForm: 'ملف المريض',
     patientTimeline: 'الملف الزمني للمريض',
+    patientFile: 'الملف الطبي للمريض',
     sessions: 'مرضى اليوم وجلسات الغسيل',
     sessionForm: 'ملف الجلسة',
     lab: 'المختبر والتحاليل',
@@ -217,6 +219,7 @@ export function AppShell({
     patients: 'إدارة المرضى',
     patientForm: 'ملف المريض',
     patientTimeline: 'الملف الزمني للمريض',
+    patientFile: 'الملف الطبي',
     sessions: 'جلسات الغسيل',
     sessionForm: 'ملف الجلسة',
     lab: 'المختبر',

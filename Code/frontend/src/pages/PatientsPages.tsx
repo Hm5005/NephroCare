@@ -165,12 +165,14 @@ export function PatientsPage({
   onAdd,
   onEdit,
   onTimeline,
+  onOpenFile,
 }: {
   auth: AuthState
   initialFilters?: Partial<PatientSearchFilters>
   onAdd: () => void
   onEdit: (id: number) => void
   onTimeline: (id: number) => void
+  onOpenFile: (id: number) => void
 }) {
   const emptyFilters: PatientSearchFilters = {
     search: '',
@@ -336,7 +338,7 @@ export function PatientsPage({
           {patients.map((patient) => (
             <div key={patient.patientId} className="grid gap-2 px-4 py-4 text-right hover:bg-sky-50 md:grid-cols-[1fr_130px_120px_160px_140px_390px] md:items-center">
               <span>
-                <b>{patient.fullNameAr}</b>
+                <button type="button" className="text-right font-black text-sky-800 hover:underline" onClick={() => onOpenFile(patient.patientId)}>{patient.fullNameAr}</button>
                 <small className="mt-1 block text-slate-500">ملف: {patient.medicalRecordNo} {patient.registrationNo ? `- تسجيل: ${patient.registrationNo}` : ''}</small>
                 <small className="block text-slate-500">{patient.nationalNo ? `وطني: ${patient.nationalNo}` : ''} {patient.nationalityNameAr ? `- ${patient.nationalityNameAr}` : ''}</small>
               </span>
@@ -348,6 +350,7 @@ export function PatientsPage({
               </span>
               <span className="rounded-full bg-emerald-50 px-3 py-1 text-center text-xs font-black text-emerald-700">{patient.patientStatusNameAr}</span>
               <span className="flex flex-wrap gap-2">
+                <button onClick={() => onOpenFile(patient.patientId)} className="rounded-xl bg-sky-600 px-3 py-2 text-xs font-black text-white">الملف الطبي</button>
                 <button onClick={() => onTimeline(patient.patientId)} className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-black text-emerald-700">الخط الزمني</button>
                 <button onClick={() => printFullFile(patient.patientId)} className="rounded-xl bg-indigo-50 px-3 py-2 text-xs font-black text-indigo-700">الملف الكامل</button>
                 <button onClick={() => onEdit(patient.patientId)} className="rounded-xl bg-sky-50 px-3 py-2 text-xs font-black text-sky-700">تعديل</button>

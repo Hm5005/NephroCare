@@ -1,12 +1,24 @@
-import { Plus } from 'lucide-react'
+import { Plus, Printer } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { MiniMetric, Panel, PatientContextBar } from '../components/shared'
-import { api } from '../lib/api'
+import { MiniMetric, Notice, PageHeader, Panel, PatientContextBar } from '../components/shared'
+import { api, ApiError } from '../lib/api'
 import { APP_NAME, escapeHtml } from '../lib/shared'
 import type { AntibioticSensitivityRow, AuthState, LabLookups, LabOfficialReport, LabOrderDetails, LabOrderListItem, LabOrderTestDetails, OrganismRow, UrineComponent, UrineEsResult } from '../types'
-import { askConfirm } from '../lib/dialogs'
+import { askConfirm, askReason } from '../lib/dialogs'
 import { valueLabel } from '../lib/labels'
+
+// Saving over an approved result: the server asks for a reason (and checks the permission); ask once and retry.
+async function withEditReason(run: (editReason: string | null) => Promise<unknown>) {
+  try {
+    return await run(null)
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.code !== 'EDIT_REASON_REQUIRED') throw err
+    const reason = await askReason('هذه النتيجة معتمدة. اكتب سبب التعديل، وسيسجل مع القيم السابقة في سجل التدقيق:', { title: 'تعديل نتيجة معتمدة', confirmLabel: 'حفظ التعديل', minLength: 5 })
+    if (!reason) throw new Error('لم يتم حفظ التعديل على النتيجة المعتمدة.')
+    return await run(reason)
+  }
+}
 
 // Flag a simple numeric result from its ranges as the lab types it (the server flags it again on save).
 function liveFlag(test: LabOrderTestDetails): 'critical' | 'abnormal' | 'normal' | 'none' {
@@ -162,85 +174,139 @@ function buildOfficialLabReportHtml(report: LabOfficialReport) {
 </html>`
 }
 
+// Lab management: search and filter orders, open one to enter or correct results, print one report or
+// several at once (one file, each order on its own page).
 export function LabOrdersPage({ auth, criticalOnly, onAdd, onEdit }: { auth: AuthState; criticalOnly?: boolean; onAdd: () => void; onEdit: (id: number) => void }) {
   const [orders, setOrders] = useState<LabOrderListItem[]>([])
-  const [search, setSearch] = useState('')
-  const [onlyCritical, setOnlyCritical] = useState(Boolean(criticalOnly))
+  const [filters, setFilters] = useState({ search: '', status: '', from: '', to: '', onlyCritical: Boolean(criticalOnly) })
+  const [selected, setSelected] = useState<number[]>([])
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
   const canManage = auth.permissions.includes('LAB.MANAGE')
 
-  const load = async () => {
+  const load = async (f = filters) => {
     const params = new URLSearchParams()
-    if (search) params.set('search', search)
-    if (onlyCritical) params.set('criticalOnly', 'true')
+    if (f.search.trim()) params.set('search', f.search.trim())
+    if (f.status) params.set('status', f.status)
+    if (f.from) params.set('from', f.from)
+    if (f.to) params.set('to', f.to)
+    if (f.onlyCritical) params.set('criticalOnly', 'true')
     const suffix = params.toString() ? `?${params}` : ''
-    const data = await api<LabOrderListItem[]>(`/api/lab/orders${suffix}`, {}, auth.token)
-    setOrders(data)
+    setOrders(await api<LabOrderListItem[]>(`/api/lab/orders${suffix}`, {}, auth.token))
+    setSelected([])
   }
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    load().catch((err) => setError(err.message))
+    const next = { ...filters, onlyCritical: Boolean(criticalOnly) }
+    const timer = setTimeout(() => { setFilters(next); load(next).catch((err) => setError(err.message)) }, 0)
+    return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  useEffect(() => {
-    setOnlyCritical(Boolean(criticalOnly))
   }, [criticalOnly])
 
   const cancelOrder = async (id: number) => {
     if (!await askConfirm('هل تريد إلغاء طلب التحاليل؟')) return
-    await api(`/api/lab/orders/${id}`, { method: 'DELETE' }, auth.token)
-    await load()
+    try {
+      await api(`/api/lab/orders/${id}`, { method: 'DELETE' }, auth.token)
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر إلغاء الطلب')
+    }
   }
 
+  const printMany = async (ids: number[]) => {
+    if (!ids.length) { setError('اختر طلبا واحدا على الأقل للطباعة.'); return }
+    setBusy(true)
+    setError('')
+    try {
+      const reports = await Promise.all(ids.map((id) => api<LabOfficialReport>(`/api/lab/orders/${id}/official-report`, {}, auth.token)))
+      const popup = window.open('', '_blank', 'width=980,height=760')
+      if (!popup) throw new Error('تعذر فتح نافذة الطباعة. تأكد من السماح بالنوافذ المنبثقة.')
+      popup.document.open()
+      popup.document.write(combineReports(reports.map(buildOfficialLabReportHtml)))
+      popup.document.close()
+      popup.focus()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذرت الطباعة')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const allSelected = orders.length > 0 && selected.length === orders.length
+  const toggle = (id: number) => setSelected((list) => list.includes(id) ? list.filter((x) => x !== id) : [...list, id])
+  const statusOptions: Array<[string, string]> = [['', 'كل الحالات'], ['ORDERED', valueLabel('ORDERED') as string], ['PROCESSING', valueLabel('PROCESSING') as string], ['RESULTED', valueLabel('RESULTED') as string], ['CANCELLED', valueLabel('CANCELLED') as string]]
+
   return (
-    <Panel>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-xl font-black">طلبات التحاليل</h2>
-          <p className="mt-1 text-sm text-slate-500">الطلبات المرتبطة بملفات الجلسات، ثم إدخال النتائج من شاشة مستقلة.</p>
+    <div className="grid gap-6">
+      <PageHeader
+        title="إدارة التحاليل"
+        description="بحث وتصفية طلبات التحاليل، فتح الطلب لإدخال النتائج أو تعديلها، وطباعة تقرير واحد أو عدة تقارير في ملف واحد (كل طلب في صفحة)."
+        actions={auth.permissions.includes('LAB.MANAGE') || auth.permissions.includes('SESSION.ORDERS') ? <button onClick={onAdd} className="btn-primary inline-flex items-center gap-2"><Plus className="h-4 w-4" />طلب تحليل جديد</button> : null}
+      >
+        <form className="mt-4 grid gap-2 md:grid-cols-[2fr_1fr_1fr_1fr_auto_auto]" onSubmit={(event) => { event.preventDefault(); load().catch((err) => setError(err.message)) }}>
+          <input className="input" value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} placeholder="بحث برقم الطلب أو المريض أو رقم الملف" />
+          <select className="input" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>{statusOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          <label className="grid text-xs font-bold text-slate-500">من<input className="input" type="date" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></label>
+          <label className="grid text-xs font-bold text-slate-500">إلى<input className="input" type="date" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></label>
+          <label className="flex items-center gap-2 rounded-2xl border border-slate-200 px-4 text-sm font-bold text-slate-700"><input type="checkbox" checked={filters.onlyCritical} onChange={(e) => setFilters({ ...filters, onlyCritical: e.target.checked })} />الحرجة فقط</label>
+          <button className="btn-secondary">بحث</button>
+        </form>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-sm font-bold text-slate-600">المحدد: {selected.length} من {orders.length}</span>
+          <button type="button" className="btn-primary inline-flex items-center gap-2" disabled={busy || !selected.length} onClick={() => printMany(selected)}><Printer className="h-4 w-4" />طباعة المحدد في ملف واحد</button>
         </div>
-        <button onClick={onAdd} className="btn-primary inline-flex items-center gap-2">
-          <Plus className="h-4 w-4" />
-          طلب تحليل جديد
-        </button>
-      </div>
-      <form className="mt-6 grid gap-2 md:grid-cols-[1fr_auto_auto]" onSubmit={(event) => { event.preventDefault(); load().catch((err) => setError(err.message)) }}>
-        <input className="input" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="بحث برقم الطلب أو المريض أو رقم الملف" />
-        <label className="flex items-center gap-2 rounded-2xl border border-slate-200 px-4 text-sm font-bold text-slate-700"><input type="checkbox" checked={onlyCritical} onChange={(e) => setOnlyCritical(e.target.checked)} />التحاليل الحرجة فقط</label>
-        <button className="btn-secondary">بحث</button>
-      </form>
-      {error && <div className="mt-4 rounded-2xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
-      <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-200">
-        <table className="w-full min-w-[880px] text-sm">
-          <thead>
-            <tr className="bg-slate-50 text-right text-xs text-slate-500">
-              <th className="p-3">رقم الطلب</th><th className="p-3">المريض</th><th className="p-3">الجلسة</th><th className="p-3">التحاليل</th><th className="p-3">الحالة</th><th className="p-3">الأولوية</th><th className="p-3">إجراءات</th>
-            </tr>
-          </thead>
-          <tbody>
-            {orders.map((order) => (
-              <tr key={order.labOrderId} className="border-t border-slate-100">
-                <td className="p-3 font-black">{order.labOrderNo}</td>
-                <td className="p-3">{order.patientName}<small className="block text-slate-500">{order.medicalRecordNo || ''}</small></td>
-                <td className="p-3">{order.sessionNo || '-'}</td>
-                <td className="p-3">{order.resultedCount} / {order.testCount}</td>
-                <td className="p-3">{valueLabel(order.orderStatus)}</td>
-                <td className="p-3">{order.priorityCode}</td>
-                <td className="p-3">
-                  <div className="flex gap-2">
-                    <button onClick={() => onEdit(order.labOrderId)} className="rounded-xl bg-sky-50 px-3 py-2 text-xs font-black text-sky-700">إدخال النتائج</button>
-                    {canManage && <button onClick={() => cancelOrder(order.labOrderId)} className="rounded-xl bg-red-50 px-3 py-2 text-xs font-black text-red-700">حذف</button>}
-                  </div>
-                </td>
+        <Notice error={error} />
+      </PageHeader>
+      <Panel>
+        <div className="overflow-x-auto rounded-2xl border border-slate-200">
+          <table className="medical-table min-w-[940px]">
+            <thead>
+              <tr>
+                <th><input type="checkbox" checked={allSelected} onChange={() => setSelected(allSelected ? [] : orders.map((o) => o.labOrderId))} aria-label="تحديد الكل" /></th>
+                <th>رقم الطلب</th><th>المريض</th><th>الجلسة</th><th>تاريخ الطلب</th><th>النتائج</th><th>الحالة</th><th>الأولوية</th><th>الإجراءات</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Panel>
+            </thead>
+            <tbody>
+              {orders.map((order) => (
+                <tr key={order.labOrderId}>
+                  <td><input type="checkbox" checked={selected.includes(order.labOrderId)} onChange={() => toggle(order.labOrderId)} aria-label={`تحديد ${order.labOrderNo}`} /></td>
+                  <td className="font-black">{order.labOrderNo}</td>
+                  <td>{order.patientName}<small className="block text-slate-500">{order.medicalRecordNo || ''}</small></td>
+                  <td>{order.sessionNo || '-'}</td>
+                  <td>{order.orderedAt ? new Date(order.orderedAt).toLocaleString('ar-LY') : '-'}</td>
+                  <td>{order.resultedCount} / {order.testCount}</td>
+                  <td>{valueLabel(order.orderStatus)}</td>
+                  <td>{valueLabel(order.priorityCode)}</td>
+                  <td>
+                    <div className="flex flex-wrap gap-2">
+                      <button onClick={() => onEdit(order.labOrderId)} className="rounded-xl bg-sky-50 px-3 py-2 text-xs font-black text-sky-700">فتح وتعديل</button>
+                      <button onClick={() => printMany([order.labOrderId])} className="rounded-xl bg-slate-100 px-3 py-2 text-xs font-black text-slate-700">طباعة</button>
+                      {canManage && <button onClick={() => cancelOrder(order.labOrderId)} className="rounded-xl bg-red-50 px-3 py-2 text-xs font-black text-red-700">إلغاء</button>}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!orders.length && <tr><td colSpan={9} className="p-6 text-center text-slate-500">لا توجد طلبات مطابقة</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+    </div>
   )
+}
+
+/** Joins several full report pages into one printable file, each report starting on a new page. */
+function combineReports(pages: string[]) {
+  const parser = new DOMParser()
+  const docs = pages.map((html) => parser.parseFromString(html, 'text/html'))
+  const style = docs[0]?.querySelector('style')?.outerHTML ?? ''
+  const bodies = docs.map((doc, index) => {
+    doc.querySelectorAll('.actions').forEach((el) => el.remove())
+    return `<div style="${index < docs.length - 1 ? 'page-break-after: always; break-after: page;' : ''}">${doc.body.innerHTML}</div>`
+  })
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8" /><title>تقارير التحاليل (${pages.length})</title>${style}
+<style>.bulk-actions { text-align: center; padding: 10px; background: #f1f5f9; } .bulk-actions button { border: 0; border-radius: 8px; padding: 8px 20px; font-weight: bold; background: #0284c7; color: #fff; cursor: pointer; } @media print { .bulk-actions { display: none; } }</style>
+</head><body><div class="bulk-actions"><button onclick="window.print()">طباعة ${pages.length} تقرير</button></div>${bodies.join('')}</body></html>`
 }
 
 function fixedResultOptions(test: Pick<LabOrderTestDetails, 'testCode' | 'testNameAr'>) {
@@ -322,9 +388,10 @@ export function LabOrderFormPage({ auth, labOrderId, initialSessionId, onBack }:
     setMessage('')
     setError('')
     try {
-      await api(`/api/lab/orders/${order.labOrderId}/results`, {
+      await withEditReason((editReason) => api(`/api/lab/orders/${order.labOrderId}/results`, {
         method: 'PUT',
         body: JSON.stringify({
+          editReason,
           results: order.tests.map((test) => ({
             labOrderTestId: test.labOrderTestId,
             numericValue: test.numericValue ?? null,
@@ -333,7 +400,7 @@ export function LabOrderFormPage({ auth, labOrderId, initialSessionId, onBack }:
             recommendationText: test.recommendationText ?? null,
           })),
         }),
-      }, auth.token)
+      }, auth.token))
       setMessage('تم حفظ نتائج التحاليل')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر حفظ النتائج')
@@ -465,7 +532,7 @@ export function LabOrderFormPage({ auth, labOrderId, initialSessionId, onBack }:
           </div>
           <div className="flex flex-wrap gap-2">
             <button className="btn-primary w-fit px-8">حفظ النتائج</button>
-            <button type="button" onClick={approveResults} className="btn-secondary">اعتماد النتائج</button>
+            {auth.permissions.includes('LAB.RESULT.APPROVE') && <button type="button" onClick={approveResults} className="btn-secondary">اعتماد النتائج</button>}
             <button type="button" onClick={printReport} className="btn-secondary">طباعة التقرير الرسمي</button>
           </div>
         </form>
@@ -523,9 +590,10 @@ function UrineEsForm({
       return
     }
     try {
-      await api(`/api/lab/orders/${orderId}/urine-es`, {
+      await withEditReason((editReason) => api(`/api/lab/orders/${orderId}/urine-es`, {
         method: 'PUT',
         body: JSON.stringify({
+          editReason,
           resultStatus: status,
           interpretationText: findComponent(synced, 'CLINICAL_INTERPRETATION')?.textValue ?? null,
           recommendationText: findComponent(synced, 'RECOMMENDATIONS')?.textValue ?? null,
@@ -536,7 +604,7 @@ function UrineEsForm({
             notes: item.notes ?? null,
           })),
         }),
-      }, auth.token)
+      }, auth.token))
       localStorage.removeItem(draftKey)
       setResultStatus(status)
       setMessage(status === 'APPROVED' ? 'تم اعتماد نتيجة Urine E/S بالتوقيع الإلكتروني' : 'تم حفظ نتيجة Urine E/S')
@@ -676,7 +744,7 @@ function UrineEsForm({
               <option value="APPROVED">Approved</option>
             </select>
             <button type="button" onClick={() => save(resultStatus)} className="btn-primary">حفظ النتيجة</button>
-            <button type="button" onClick={() => save('APPROVED')} className="btn-secondary">اعتماد بتوقيع إلكتروني</button>
+            {auth.permissions.includes('LAB.RESULT.APPROVE') && <button type="button" onClick={() => save('APPROVED')} className="btn-secondary">اعتماد بتوقيع إلكتروني</button>}
             <button type="button" onClick={() => printOfficialLabReport(auth, orderId).catch((err) => setError(err instanceof Error ? err.message : 'تعذر فتح التقرير الرسمي'))} className="btn-secondary">طباعة التقرير الرسمي</button>
           </div>
         </div>
@@ -744,9 +812,10 @@ function CultureSensitivityForm({
       return
     }
     try {
-      await api(`/api/lab/orders/${orderId}/composite/CULTURE_SENSITIVITY`, {
+      await withEditReason((editReason) => api(`/api/lab/orders/${orderId}/composite/CULTURE_SENSITIVITY`, {
         method: 'PUT',
         body: JSON.stringify({
+          editReason,
           resultStatus: status,
           interpretationText: findComponent(synced, 'CLINICAL_INTERPRETATION')?.textValue ?? null,
           recommendationText: findComponent(synced, 'RECOMMENDATIONS')?.textValue ?? null,
@@ -757,7 +826,7 @@ function CultureSensitivityForm({
             notes: item.notes ?? null,
           })),
         }),
-      }, auth.token)
+      }, auth.token))
       localStorage.removeItem(draftKey)
       setResultStatus(status)
       setMessage(status === 'APPROVED' ? 'تم اعتماد نتيجة Culture & Sensitivity وإرسالها لملف المريض' : 'تم حفظ نتيجة Culture & Sensitivity')
@@ -907,9 +976,10 @@ function AbgForm({
       return
     }
     try {
-      await api(`/api/lab/orders/${orderId}/composite/ABG`, {
+      await withEditReason((editReason) => api(`/api/lab/orders/${orderId}/composite/ABG`, {
         method: 'PUT',
         body: JSON.stringify({
+          editReason,
           resultStatus: status,
           interpretationText: findComponent(synced, 'INTERPRETATION')?.textValue ?? null,
           recommendationText: findComponent(synced, 'RECOMMENDATIONS')?.textValue ?? null,
@@ -920,7 +990,7 @@ function AbgForm({
             notes: item.notes ?? null,
           })),
         }),
-      }, auth.token)
+      }, auth.token))
       localStorage.removeItem(draftKey)
       setResultStatus(status)
       setMessage(status === 'APPROVED' ? 'تم اعتماد تقرير ABG وربطه بملف المريض' : 'تم حفظ نتيجة ABG')
