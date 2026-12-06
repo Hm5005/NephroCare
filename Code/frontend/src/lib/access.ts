@@ -20,6 +20,7 @@ const PAGE_ACCESS: Record<Page, string[]> = {
   patientTimeline: ['PATIENT.VIEW'],
   stores: ['INVENTORY.VIEW'],
   pharmacy: ['PHARMACY.VIEW', 'PHARMACY.REQUEST'],
+  additions: ['STAFF.MANAGE', 'SECURITY.MANAGE', 'MACHINE.MANAGE', 'INVENTORY.MANAGE', 'DEVICE.MANAGE'],
   medbags: ['PHARMACY.VIEW', 'PHARMACY.MANAGE', 'PHARMACY.MONTHLY_PRESCRIPTION'],
   machines: ['MACHINE.VIEW', 'DEVICE.VIEW'],
   staff: ['STAFF.VIEW'],

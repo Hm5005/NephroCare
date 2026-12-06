@@ -319,7 +319,9 @@ SELECT TOP 300 i.InventoryItemID, i.ItemCode, i.ItemNameAr, i.ItemNameEn, i.Item
 FROM inventory.InventoryItems i
 LEFT JOIN ref.InventoryItemCategories c ON c.ItemCategoryID = i.ItemCategoryID
 LEFT JOIN ref.UnitsOfMeasure u ON u.UnitID = i.UnitID
+-- One item definition; the stores list shows store stock only (the pharmacy shows its own in the pharmacy section).
 LEFT JOIN inventory.StockMovements sm ON sm.InventoryItemID = i.InventoryItemID
+     AND sm.InventoryLocationID IN (SELECT InventoryLocationID FROM inventory.InventoryLocations WHERE IsPharmacy = 0)
 LEFT JOIN inventory.InventoryBatches b ON b.InventoryBatchID = sm.InventoryBatchID
 WHERE (@Search IS NULL OR i.ItemNameAr LIKE @Like OR i.ItemNameEn LIKE @Like OR i.ItemCode LIKE @Like OR i.Barcode LIKE @Like OR i.ManufacturerName LIKE @Like OR i.OriginCountry LIKE @Like)
   AND (@ItemType IS NULL OR i.ItemTypeCode = @ItemType)

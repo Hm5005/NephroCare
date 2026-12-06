@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Panel, SectionRows } from '../components/shared'
 import { api } from '../lib/api'
+import { openAddition } from '../lib/navigation'
 import type { ApiRow, AuthState, LookupItem, MachineForm } from '../types'
 
 const emptyMachineForm: MachineForm = {
@@ -24,7 +25,8 @@ const emptyMachineForm: MachineForm = {
   maintenanceNotes: '',
 }
 
-export function MachinesPage({ auth }: { auth: AuthState }) {
+// view 'list': the machines screen. view 'form': the add/edit form, shown only in the additions screen.
+export function MachinesPage({ auth, view = 'list', editId = null }: { auth: AuthState; view?: 'list' | 'form'; editId?: number | null }) {
   const [lookups, setLookups] = useState<{ statuses: LookupItem[]; shifts: LookupItem[] } | null>(null)
   const [machines, setMachines] = useState<ApiRow[]>([])
   const [reports, setReports] = useState<Record<string, ApiRow[]> | null>(null)
@@ -80,6 +82,16 @@ export function MachinesPage({ auth }: { auth: AuthState }) {
     })
   }
 
+  // In the additions screen, open the machine that the machines screen asked to edit.
+  useEffect(() => {
+    if (view !== 'form' || !editId || editingId === editId || !lookups) return
+    const row = machines.find((m) => Number(m.machineID ?? m.machineId) === editId)
+    if (!row) return
+    const timer = setTimeout(() => edit(row), 0)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, editId, machines, lookups])
+
   const changeStatus = async (id: number, deviceStatusId: number, disabledReason = '') => {
     await api(`/api/machines/${id}/status`, { method: 'PUT', body: JSON.stringify({ deviceStatusId, disabledReason, maintenanceNotes: disabledReason }) }, auth.token)
     await load()
@@ -94,8 +106,8 @@ export function MachinesPage({ auth }: { auth: AuthState }) {
         </div>
         {error && <div className="mt-4 rounded-2xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
       </Panel>
-      <div className="grid gap-6 xl:grid-cols-[430px_1fr]">
-        <Panel>
+      <div className={view === 'form' ? 'mx-auto grid w-full max-w-3xl gap-6' : 'grid gap-6'}>
+        {view === 'form' && <Panel>
           <h3 className="mb-4 text-lg font-black">{editingId ? 'تعديل جهاز' : 'إضافة جهاز'}</h3>
           <form onSubmit={submit} className="grid gap-3">
             <div className="grid gap-3 md:grid-cols-2"><input className="input" value={form.machineCode} onChange={(e) => setForm({ ...form, machineCode: e.target.value })} placeholder="كود الجهاز" /><input className="input" value={form.machineNo} onChange={(e) => setForm({ ...form, machineNo: e.target.value })} placeholder="رقم الجهاز" /></div>
@@ -108,18 +120,19 @@ export function MachinesPage({ auth }: { auth: AuthState }) {
             <textarea className="input min-h-20" value={form.maintenanceNotes} onChange={(e) => setForm({ ...form, maintenanceNotes: e.target.value })} placeholder="ملاحظات الصيانة أو سبب التعطيل" />
             <button className="btn-primary">{editingId ? 'تحديث الجهاز' : 'حفظ الجهاز'}</button>
           </form>
-        </Panel>
-        <Panel>
+        </Panel>}
+        {view === 'list' && <Panel>
+          <div className="mb-3 flex justify-end">{(auth.permissions.includes('MACHINE.MANAGE') || auth.permissions.includes('DEVICE.MANAGE')) && <button type="button" className="btn-primary" onClick={() => openAddition('machine')}>إضافة جهاز</button>}</div>
           <SectionRows title="الأجهزة المسجلة" rows={machines} />
           <div className="grid gap-3 md:grid-cols-3">
             {machines.map((m) => {
               const id = Number(m.machineID ?? m.machineId)
-              return <div key={id} className="rounded-2xl border border-slate-200 p-4"><b>{String(m.machineCode ?? '')}</b><p className="text-sm text-slate-500">{String(m.machineName ?? '')}</p><p className="mt-1 text-sm font-bold">{String(m.statusNameAr ?? '')}</p><div className="mt-3 flex flex-wrap gap-2"><button className="btn-secondary" onClick={() => edit(m)}>تعديل</button><button className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-black text-emerald-700" onClick={() => changeStatus(id, 1)}>شاغر</button><button className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-black text-amber-700" onClick={() => changeStatus(id, 3, 'تحت الصيانة')}>صيانة</button><button className="rounded-xl bg-red-50 px-3 py-2 text-xs font-black text-red-700" onClick={() => changeStatus(id, 4, 'خارج الخدمة')}>إيقاف</button></div></div>
+              return <div key={id} className="rounded-2xl border border-slate-200 p-4"><b>{String(m.machineCode ?? '')}</b><p className="text-sm text-slate-500">{String(m.machineName ?? '')}</p><p className="mt-1 text-sm font-bold">{String(m.statusNameAr ?? '')}</p><div className="mt-3 flex flex-wrap gap-2"><button className="btn-secondary" onClick={() => openAddition('machine', id)}>تعديل</button><button className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-black text-emerald-700" onClick={() => changeStatus(id, 1)}>شاغر</button><button className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-black text-amber-700" onClick={() => changeStatus(id, 3, 'تحت الصيانة')}>صيانة</button><button className="rounded-xl bg-red-50 px-3 py-2 text-xs font-black text-red-700" onClick={() => changeStatus(id, 4, 'خارج الخدمة')}>إيقاف</button></div></div>
             })}
           </div>
-        </Panel>
+        </Panel>}
       </div>
-      <Panel><SectionRows title="الأجهزة الشاغرة" rows={reports?.active ?? []} /><SectionRows title="الأجهزة المشغولة" rows={reports?.busy ?? []} /><SectionRows title="الأجهزة المتوقفة" rows={reports?.stopped ?? []} /><SectionRows title="ساعات التشغيل وعدد الجلسات" rows={reports?.usage ?? []} /><SectionRows title="الصيانة القادمة" rows={reports?.maintenanceDue ?? []} /></Panel>
+      {view === 'list' && <Panel><SectionRows title="الأجهزة الشاغرة" rows={reports?.active ?? []} /><SectionRows title="الأجهزة المشغولة" rows={reports?.busy ?? []} /><SectionRows title="الأجهزة المتوقفة" rows={reports?.stopped ?? []} /><SectionRows title="ساعات التشغيل وعدد الجلسات" rows={reports?.usage ?? []} /><SectionRows title="الصيانة القادمة" rows={reports?.maintenanceDue ?? []} /></Panel>}
     </div>
   )
 }

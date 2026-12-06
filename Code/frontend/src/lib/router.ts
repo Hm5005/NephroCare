@@ -13,6 +13,8 @@ export type Route = {
   page: Page
   id: number | null
   sessionId: number | null
+  /** Tab of the additions screen (#/additions/staff/5). */
+  tab?: string | null
 }
 
 const SIMPLE_PAGES: Page[] = ['dashboard', 'enterprise', 'doctor', 'nursing', 'sessions', 'lab', 'patients', 'stores', 'pharmacy', 'medbags', 'machines', 'staff', 'users', 'operations']
@@ -27,6 +29,8 @@ export function routeToHash(route: Route): string {
       return `#/patients/${route.id ?? ''}/timeline`
     case 'labForm':
       return route.id ? `#/lab/${route.id}` : `#/lab/new${route.sessionId ? `?session=${route.sessionId}` : ''}`
+    case 'additions':
+      return `#/additions${route.tab ? `/${route.tab}` : ''}${route.tab && route.id ? `/${route.id}` : ''}`
     default:
       return `#/${route.page}`
   }
@@ -44,6 +48,7 @@ export function parseHash(hash: string): Route | null {
   if (head === 'sessions' && second) return { page: 'sessionForm', id: num(second), sessionId: null }
   if (head === 'patients' && second && third === 'timeline') return num(second) ? { page: 'patientTimeline', id: num(second), sessionId: null } : null
   if (head === 'patients' && second) return { page: 'patientForm', id: num(second), sessionId: null }
+  if (head === 'additions') return { page: 'additions', id: num(third), sessionId: null, tab: second ?? null }
   if (head === 'lab' && second) return { page: 'labForm', id: num(second), sessionId: num(params.get('session')) }
   // Older links used '#dashboard', '#sessionForm', ... — accept the simple page names.
   if ((SIMPLE_PAGES as string[]).includes(head)) return { page: head as Page, id: null, sessionId: null }

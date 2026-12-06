@@ -5,6 +5,20 @@ import { api } from '../lib/api'
 import { escapeHtml } from '../lib/shared'
 import type { ApiRow, AuthState, DashboardDrilldown, OperationsLookups, StoreItemFilters, StoreItemForm } from '../types'
 import { askConfirm, askReason } from '../lib/dialogs'
+import { openAddition } from '../lib/navigation'
+import { downloadExcel, printTable, type ExportColumn } from '../lib/exportTable'
+
+const storeItemColumns: ExportColumn[] = [
+  { key: 'itemCode', label: 'الكود' },
+  { key: 'itemNameAr', label: 'الصنف' },
+  { key: 'itemTypeCode', label: 'النوع' },
+  { key: 'categoryNameAr', label: 'التصنيف' },
+  { key: 'unitNameAr', label: 'الوحدة' },
+  { key: 'currentQty', label: 'رصيد المخازن', format: (r) => String(Number(r.currentQty ?? 0)) },
+  { key: 'minStockQty', label: 'الحد الأدنى', format: (r) => r.minStockQty == null ? '-' : String(r.minStockQty) },
+  { key: 'reorderPointQty', label: 'حد إعادة الطلب', format: (r) => r.reorderPointQty == null ? '-' : String(r.reorderPointQty) },
+  { key: 'isLowStock', label: 'الحالة', format: (r) => r.isLowStock ? 'تحت الحد' : 'جيد' },
+]
 
 async function printPurchaseReceipt(auth: AuthState, receiptId: number) {
   const result = await api<{ header: ApiRow; items: ApiRow[] }>('/api/inventory/receipts/' + receiptId, {}, auth.token)
@@ -288,8 +302,8 @@ const emptyStoreItemForm: StoreItemForm = {
   isExpiryTracked: true,
 }
 
-export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState; initialScreen?: DashboardDrilldown['storesScreen'] }) {
-  const [screen, setScreen] = useState<'dashboard' | 'itemForm' | 'items' | 'suppliers' | 'receipts' | 'issues' | 'returns' | 'transfers' | 'adjustments' | 'disposals' | 'movements' | 'alerts' | 'reports' | 'audit'>(initialScreen ?? 'dashboard')
+export function StoresManagementPage({ auth, initialScreen, formOnly, editId }: { auth: AuthState; initialScreen?: DashboardDrilldown['storesScreen']; formOnly?: 'item' | 'supplier'; editId?: number | null }) {
+  const [screen, setScreen] = useState<'dashboard' | 'itemForm' | 'items' | 'suppliers' | 'receipts' | 'issues' | 'returns' | 'transfers' | 'adjustments' | 'disposals' | 'movements' | 'alerts' | 'reports' | 'audit'>(formOnly === 'item' ? 'itemForm' : formOnly === 'supplier' ? 'suppliers' : initialScreen ?? 'dashboard')
   const [lookups, setLookups] = useState<OperationsLookups | null>(null)
   const [dashboard, setDashboard] = useState<Record<string, ApiRow[]> | null>(null)
   const [reports, setReports] = useState<Record<string, ApiRow[]> | null>(null)
@@ -416,7 +430,6 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
 
   const screens = [
     ['dashboard', 'لوحة المخازن'],
-    ['itemForm', 'تعريف صنف'],
     ['items', 'عرض الأصناف'],
     ['suppliers', 'الموردون'],
     ['receipts', 'التوريد'],
@@ -434,7 +447,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
   const canInventory = auth.permissions.includes('INVENTORY.VIEW')
   const storeGroups: Array<{ id: string; label: string; screens: StoreScreen[]; show: boolean }> = [
     { id: 'overview', label: 'نظرة عامة', screens: ['dashboard', 'alerts', 'movements', 'reports'], show: canInventory },
-    { id: 'items', label: 'الأصناف', screens: ['items', 'itemForm', 'suppliers'], show: canInventory },
+    { id: 'items', label: 'الأصناف', screens: ['items', 'suppliers'], show: canInventory },
     { id: 'in', label: 'وارد', screens: ['receipts', 'returns'], show: canInventory },
     { id: 'out', label: 'صادر', screens: ['issues', 'transfers', 'disposals'], show: canInventory },
     { id: 'count', label: 'الجرد والتسويات', screens: ['adjustments'], show: canInventory },
@@ -1033,9 +1046,28 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
   };
 
 
+  // Opened from the additions screen to edit one item or supplier.
+  useEffect(() => {
+    if (formOnly === 'item' && editId) {
+      const timer = setTimeout(() => editItem(editId), 0)
+      return () => clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formOnly, editId])
+
+  useEffect(() => {
+    if (formOnly !== 'supplier' || !editId) return
+    const row = suppliers.find((x) => Number(x.supplierID) === editId)
+    if (row && editingSupplierId !== editId) {
+      const timer = setTimeout(() => editSupplier(row), 0)
+      return () => clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formOnly, editId, suppliers])
+
   return (
     <div className="grid gap-6">
-      <Panel>
+      {!formOnly && <Panel>
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           <div>
             <h2 className="text-xl font-black">إدارة المخازن</h2>
@@ -1057,7 +1089,8 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
         )}
         {message && <div className="mt-4 rounded-2xl bg-emerald-50 p-3 text-sm font-bold text-emerald-700">{message}</div>}
         {error && <div className="mt-4 whitespace-pre-line rounded-2xl bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
-      </Panel>
+      </Panel>}
+      {formOnly && (message || error) && <div className={`whitespace-pre-line rounded-2xl p-3 text-sm font-bold ${error ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{error || message}</div>}
 
       {screen === 'dashboard' && <div className="grid gap-6 xl:grid-cols-2"><Panel><SectionRows title="مؤشرات المخزون" rows={dashboard?.kpis ?? []} /><SectionRows title="الأصناف الحرجة" rows={dashboard?.items ?? []} /></Panel><Panel><SectionRows title="الأصناف قاربت الانتهاء" rows={dashboard?.expiringBatches ?? []} /><SectionRows title="آخر حركة مخزنية" rows={dashboard?.recentMovements ?? []} /></Panel></div>}
 
@@ -1098,7 +1131,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
             })
           }, auth.token).then(() => {
             cancelItemEdit();
-            setScreen('items');
+            if (!formOnly) setScreen('items');
           }))
         }}><div className="grid gap-3 md:grid-cols-4"><input className="input" value={itemForm.itemCode} onChange={(e) => setItemForm({ ...itemForm, itemCode: e.target.value })} placeholder="رقم/كود الصنف - اختياري" /><input className="input" value={itemForm.itemNameAr} onChange={(e) => setItemForm({ ...itemForm, itemNameAr: e.target.value })} placeholder="الاسم العربي" /><input className="input" value={itemForm.itemNameEn} onChange={(e) => setItemForm({ ...itemForm, itemNameEn: e.target.value })} placeholder="الاسم الإنجليزي" /><select className="input" value={itemForm.itemTypeCode} onChange={(e) => setItemForm({ ...itemForm, itemTypeCode: e.target.value })}><option value="MEDICATION">دواء</option><option value="DIALYSIS_CONSUMABLE">مستهلكات جلسات الغسيل</option><option value="CONCENTRATE">محاليل ومركزات</option><option value="LAB">مختبر</option><option value="STERILIZATION">نظافة وتعقيم</option></select></div><div className="grid gap-3 md:grid-cols-4"><select className="input" value={itemForm.itemCategoryId} onChange={(e) => setItemForm({ ...itemForm, itemCategoryId: Number(e.target.value) || '' })}><option value="">التصنيف</option>{lookups?.categories.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><select className="input" value={itemForm.unitId} onChange={(e) => setItemForm({ ...itemForm, unitId: Number(e.target.value) || '' })}><option value="">الوحدة الأساسية</option>{lookups?.units.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><input className="input" value={itemForm.barcode} onChange={(e) => setItemForm({ ...itemForm, barcode: e.target.value })} placeholder="الباركود" /><input className="input" value={itemForm.imagePath} onChange={(e) => setItemForm({ ...itemForm, imagePath: e.target.value })} placeholder="مسار صورة الصنف" /></div><div className="grid gap-3 md:grid-cols-5"><input className="input" value={itemForm.manufacturerName} onChange={(e) => setItemForm({ ...itemForm, manufacturerName: e.target.value })} placeholder="الشركة المصنعة" /><input className="input" value={itemForm.originCountry} onChange={(e) => setItemForm({ ...itemForm, originCountry: e.target.value })} placeholder="بلد المنشأ" /><input className="input" type="number" value={itemForm.minStockQty} onChange={(e) => setItemForm({ ...itemForm, minStockQty: Number(e.target.value) || '' })} placeholder="الحد الأدنى" /><input className="input" type="number" value={itemForm.maxStockQty} onChange={(e) => setItemForm({ ...itemForm, maxStockQty: Number(e.target.value) || '' })} placeholder="الحد الأعلى" /><input className="input" type="number" value={itemForm.reorderPointQty} onChange={(e) => setItemForm({ ...itemForm, reorderPointQty: Number(e.target.value) || '' })} placeholder="نقطة إعادة الطلب" /></div><textarea className="input min-h-24" value={itemForm.notesText} onChange={(e) => setItemForm({ ...itemForm, notesText: e.target.value })} placeholder="ملاحظات الصنف" /><div className="flex flex-wrap gap-4 text-sm font-bold"><label><input className="ml-2" type="checkbox" checked={itemForm.isBatchTracked} onChange={(e) => setItemForm({ ...itemForm, isBatchTracked: e.target.checked })} />تتبع التشغيلات</label><label><input className="ml-2" type="checkbox" checked={itemForm.isExpiryTracked} onChange={(e) => setItemForm({ ...itemForm, isExpiryTracked: e.target.checked })} />تتبع الصلاحية</label></div><div className="flex flex-wrap items-center gap-3">
             <button className="btn-primary w-fit px-8">
@@ -1111,10 +1144,14 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
             )}
           </div></form></Panel>}
 
-      {screen === 'items' && <Panel><div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between"><div><h3 className="text-lg font-black">عرض وبحث الأصناف الطبية</h3><p className="mt-1 text-sm text-slate-500">بحث متقدم حسب الكود، الاسم، الباركود، التصنيف، المخزن، التشغيلة، الصلاحية، الرصيد، واستخدام الصنف في الجلسات أو شنط الدواء.</p></div><button type="button" className="btn-secondary" onClick={() => setShowItemAdvanced((value) => !value)}>فلاتر متقدمة</button></div><form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); loadItems().catch((err) => setError(err.message)) }}><div className="grid gap-2 md:grid-cols-[1fr_auto_auto]"><input className="input" value={itemFilters.search} onChange={(e) => setItemFilters({ ...itemFilters, search: e.target.value })} placeholder="بحث سريع: كود الصنف، الاسم، الباركود، الشركة المصنعة، بلد المنشأ" /><button className="btn-secondary">بحث</button><button type="button" className="btn-secondary" onClick={() => { clearItemFilters(); setTimeout(() => loadItems().catch((err) => setError(err.message)), 0) }}>مسح</button></div>{showItemAdvanced && <div className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-4"><select className="input" value={itemFilters.itemType} onChange={(e) => setItemFilters({ ...itemFilters, itemType: e.target.value })}><option value="">كل أنواع الأصناف</option><option value="MEDICATION">أدوية</option><option value="DIALYSIS_CONSUMABLE">مستهلكات جلسات الغسيل</option><option value="CONCENTRATE">محاليل ومركزات</option><option value="LAB">مختبر</option><option value="STERILIZATION">نظافة وتعقيم</option></select><select className="input" value={itemFilters.categoryId} onChange={(e) => setItemFilters({ ...itemFilters, categoryId: Number(e.target.value) || '' })}><option value="">كل التصنيفات</option>{lookups?.categories.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><select className="input" value={itemFilters.locationId} onChange={(e) => setItemFilters({ ...itemFilters, locationId: Number(e.target.value) || '' })}><option value="">كل المخازن</option>{lookups?.locations.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><input className="input" value={itemFilters.batchNo} onChange={(e) => setItemFilters({ ...itemFilters, batchNo: e.target.value })} placeholder="Batch / Lot" /><label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold"><input type="checkbox" checked={itemFilters.lowStock} onChange={(e) => setItemFilters({ ...itemFilters, lowStock: e.target.checked })} />الأصناف الحرجة أو أوشكت على النفاد</label><label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold"><input type="checkbox" checked={itemFilters.expired} onChange={(e) => setItemFilters({ ...itemFilters, expired: e.target.checked })} />منتهية الصلاحية</label><label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold"><input type="checkbox" checked={itemFilters.expiringSoon} onChange={(e) => setItemFilters({ ...itemFilters, expiringSoon: e.target.checked })} />قرب انتهاء الصلاحية</label><label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold"><input type="checkbox" checked={itemFilters.usedInBags} onChange={(e) => setItemFilters({ ...itemFilters, usedInBags: e.target.checked })} />مستخدمة في شنط الأدوية</label><label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold"><input type="checkbox" checked={itemFilters.usedInSessions} onChange={(e) => setItemFilters({ ...itemFilters, usedInSessions: e.target.checked })} />مستخدمة في الجلسات</label></div>}</form><div className="mt-5">
+      {screen === 'items' && <Panel><div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between"><div><h3 className="text-lg font-black">عرض وبحث الأصناف الطبية</h3><p className="mt-1 text-sm text-slate-500">بحث متقدم حسب الكود، الاسم، الباركود، التصنيف، المخزن، التشغيلة، الصلاحية، الرصيد، واستخدام الصنف في الجلسات أو شنط الدواء.</p></div><button type="button" className="btn-secondary" onClick={() => setShowItemAdvanced((value) => !value)}>فلاتر متقدمة</button></div><form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); loadItems().catch((err) => setError(err.message)) }}><div className="grid gap-2 md:grid-cols-[1fr_auto_auto]"><input className="input" value={itemFilters.search} onChange={(e) => setItemFilters({ ...itemFilters, search: e.target.value })} placeholder="بحث سريع: كود الصنف، الاسم، الباركود، الشركة المصنعة، بلد المنشأ" /><button className="btn-secondary">بحث</button><button type="button" className="btn-secondary" onClick={() => { clearItemFilters(); setTimeout(() => loadItems().catch((err) => setError(err.message)), 0) }}>مسح</button></div>{showItemAdvanced && <div className="grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-4"><select className="input" value={itemFilters.itemType} onChange={(e) => setItemFilters({ ...itemFilters, itemType: e.target.value })}><option value="">كل أنواع الأصناف</option><option value="MEDICATION">أدوية</option><option value="DIALYSIS_CONSUMABLE">مستهلكات جلسات الغسيل</option><option value="CONCENTRATE">محاليل ومركزات</option><option value="LAB">مختبر</option><option value="STERILIZATION">نظافة وتعقيم</option></select><select className="input" value={itemFilters.categoryId} onChange={(e) => setItemFilters({ ...itemFilters, categoryId: Number(e.target.value) || '' })}><option value="">كل التصنيفات</option>{lookups?.categories.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><select className="input" value={itemFilters.locationId} onChange={(e) => setItemFilters({ ...itemFilters, locationId: Number(e.target.value) || '' })}><option value="">كل المخازن</option>{(lookups?.storeLocations ?? lookups?.locations ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><input className="input" value={itemFilters.batchNo} onChange={(e) => setItemFilters({ ...itemFilters, batchNo: e.target.value })} placeholder="Batch / Lot" /><label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold"><input type="checkbox" checked={itemFilters.lowStock} onChange={(e) => setItemFilters({ ...itemFilters, lowStock: e.target.checked })} />الأصناف الحرجة أو أوشكت على النفاد</label><label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold"><input type="checkbox" checked={itemFilters.expired} onChange={(e) => setItemFilters({ ...itemFilters, expired: e.target.checked })} />منتهية الصلاحية</label><label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold"><input type="checkbox" checked={itemFilters.expiringSoon} onChange={(e) => setItemFilters({ ...itemFilters, expiringSoon: e.target.checked })} />قرب انتهاء الصلاحية</label><label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold"><input type="checkbox" checked={itemFilters.usedInBags} onChange={(e) => setItemFilters({ ...itemFilters, usedInBags: e.target.checked })} />مستخدمة في شنط الأدوية</label><label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold"><input type="checkbox" checked={itemFilters.usedInSessions} onChange={(e) => setItemFilters({ ...itemFilters, usedInSessions: e.target.checked })} />مستخدمة في الجلسات</label></div>}</form><div className="mt-5">
           <div className="flex items-center justify-between pb-3">
-            <b className="text-lg text-slate-900 font-black">جدول الأصناف الطبية المسجلة ({items.length})</b>
-            <button type="button" onClick={() => { cancelItemEdit(); setScreen('itemForm'); }} className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-black text-white hover:bg-sky-700 transition shadow-sm">
+            <b className="text-lg text-slate-900 font-black">جدول الأصناف الطبية المسجلة ({items.length}) — رصيد المخازن دون الصيدلية</b>
+            <div className="flex gap-2">
+              <button type="button" className="btn-secondary" onClick={() => { try { printTable('أصناف المخازن ورصيدها', storeItemColumns, items) } catch (err) { setError((err as Error).message) } }}><Printer className="h-4 w-4" /> طباعة</button>
+              <button type="button" className="btn-secondary" onClick={() => downloadExcel('أصناف-المخازن', storeItemColumns, items)}>Excel</button>
+            </div>
+            <button type="button" onClick={() => openAddition('item')} className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-black text-white hover:bg-sky-700 transition shadow-sm">
               <Plus className="h-4 w-4" />
               تعريف صنف جديد
             </button>
@@ -1166,7 +1203,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
                       </td>
                       <td className="p-3.5 text-center">
                         <div className="flex items-center justify-center gap-1.5">
-                          <button type="button" onClick={() => editItem(id)} className="rounded-xl border border-amber-300 bg-amber-50 p-2 text-amber-900 hover:bg-amber-100 transition shadow-sm" title="تعديل بيانات الصنف">
+                          <button type="button" onClick={() => openAddition('item', id)} className="rounded-xl border border-amber-300 bg-amber-50 p-2 text-amber-900 hover:bg-amber-100 transition shadow-sm" title="تعديل بيانات الصنف">
                             <Edit3 className="h-4 w-4 text-amber-600" />
                           </button>
                           <button type="button" onClick={() => deleteItem(id, String(it.itemNameAr || it.itemCode || id))} className="rounded-xl border border-rose-300 bg-rose-50 p-2 text-rose-800 hover:bg-rose-100 transition shadow-sm" title="حذف أو أرشفة الصنف">
@@ -1190,8 +1227,8 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
         </div></Panel>}
 
       {screen === 'suppliers' && (
-        <div className="grid gap-6 xl:grid-cols-[420px_1fr]">
-          <Panel>
+        <div className="grid gap-6">
+          {formOnly === 'supplier' && <Panel>
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-black text-slate-900">{editingSupplierId ? '✏️ تعديل بيانات مورد' : 'إضافة مورد جديد'}</h3>
               {editingSupplierId && (
@@ -1235,8 +1272,8 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
                 )}
               </div>
             </form>
-          </Panel>
-          <Panel>
+          </Panel>}
+          {!formOnly && <Panel>
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-xl font-black text-slate-900">دليل الموردين المعتمدين</h3>
               <span className="text-sm font-bold text-slate-500">إجمالي الموردين: {suppliers.length}</span>
@@ -1273,7 +1310,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
                         <td className="p-3.5 text-slate-600 max-w-xs truncate">{String(s.addressText || '-')}</td>
                         <td className="p-3.5 text-center">
                           <div className="flex items-center justify-center gap-1.5">
-                            <button type="button" onClick={() => editSupplier(s)} className="rounded-xl border border-amber-300 bg-amber-50 p-2 text-amber-900 hover:bg-amber-100 transition shadow-sm" title="تعديل بيانات المورد">
+                            <button type="button" onClick={() => openAddition('supplier', id)} className="rounded-xl border border-amber-300 bg-amber-50 p-2 text-amber-900 hover:bg-amber-100 transition shadow-sm" title="تعديل بيانات المورد">
                               <Edit3 className="h-4 w-4 text-amber-600" />
                             </button>
                             <button type="button" onClick={() => deleteSupplier(id, String(s.supplierNameAr || id))} className="rounded-xl border border-rose-300 bg-rose-50 p-2 text-rose-800 hover:bg-rose-100 transition shadow-sm" title="حذف أو أرشفة المورد">
@@ -1294,7 +1331,7 @@ export function StoresManagementPage({ auth, initialScreen }: { auth: AuthState;
                 </tbody>
               </table>
             </div>
-          </Panel>
+          </Panel>}
         </div>
       )}
 

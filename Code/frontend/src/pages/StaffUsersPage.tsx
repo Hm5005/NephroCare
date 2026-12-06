@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Panel } from '../components/shared'
 import { api } from '../lib/api'
+import { openAddition } from '../lib/navigation'
 import type { AuthState, LookupItem, PermissionLookupItem, StaffDetails, StaffForm, StaffListItem, StaffLookups, UserForm, UserListItem } from '../types'
 
 const emptyStaffForm: StaffForm = {
@@ -38,7 +39,8 @@ const emptyUserForm: UserForm = {
   permissionIds: [],
 }
 
-export function StaffUsersPage({ auth, mode }: { auth: AuthState; mode: 'staff' | 'users' }) {
+// view 'list': the staff/users screens (search and open). view 'form': the add/edit form, shown only in the additions screen.
+export function StaffUsersPage({ auth, mode, view = 'list', editId = null }: { auth: AuthState; mode: 'staff' | 'users'; view?: 'list' | 'form'; editId?: number | null }) {
   const tab = mode
   const [lookups, setLookups] = useState<StaffLookups | null>(null)
   const [staff, setStaff] = useState<StaffListItem[]>([])
@@ -210,6 +212,23 @@ export function StaffUsersPage({ auth, mode }: { auth: AuthState; mode: 'staff' 
     selectedUser?.effectivePermissions?.filter((code) => !selectedUser.directPermissions?.includes(code)) ?? []
   )
 
+  // In the additions screen, open the record that the view screen asked to edit.
+  useEffect(() => {
+    if (view !== 'form' || !editId || mode !== 'staff') return
+    const timer = setTimeout(() => selectStaff(editId).catch((err) => setError(err.message)), 0)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, editId, mode])
+
+  useEffect(() => {
+    if (view !== 'form' || !editId || mode !== 'users' || userForm.userId === editId || !lookups || !permissions.length) return
+    const user = users.find((u) => u.userId === editId)
+    if (!user) return
+    const timer = setTimeout(() => editUser(user), 0)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, editId, mode, users, lookups, permissions])
+
   return (
     <div className="grid gap-6">
       {(message || error) && (
@@ -219,14 +238,14 @@ export function StaffUsersPage({ auth, mode }: { auth: AuthState; mode: 'staff' 
       )}
 
       {tab === 'staff' ? (
-        <div className="grid gap-6 xl:grid-cols-[1fr_460px]">
-          <Panel>
+        <div className={view === 'form' ? 'mx-auto grid w-full max-w-3xl gap-6' : 'grid gap-6'}>
+          {view === 'list' && <Panel>
             <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-xl font-black">قائمة الموظفين</h2>
                 <p className="mt-1 text-sm text-slate-500">بحث بالاسم أو الرقم الوطني أو الهاتف.</p>
               </div>
-              <button onClick={resetStaff} className="btn-primary inline-flex items-center justify-center gap-2" disabled={!canManageStaff}>
+              <button onClick={() => openAddition('staff')} className="btn-primary inline-flex items-center justify-center gap-2" disabled={!canManageStaff}>
                 <Plus className="h-4 w-4" />
                 موظف جديد
               </button>
@@ -249,7 +268,7 @@ export function StaffUsersPage({ auth, mode }: { auth: AuthState; mode: 'staff' 
                 </thead>
                 <tbody>
                   {staff.map((item) => (
-                    <tr key={item.staffId} onClick={() => selectStaff(item.staffId)} className="cursor-pointer border-t border-slate-100 hover:bg-sky-50/60">
+                    <tr key={item.staffId} onClick={() => openAddition('staff', item.staffId)} className="cursor-pointer border-t border-slate-100 hover:bg-sky-50/60">
                       <td className="p-3 font-black">{item.fullNameAr}</td>
                       <td className="p-3">{item.staffCategoryNameAr}</td>
                       <td className="p-3">{item.jobTitleAr || '-'}</td>
@@ -261,9 +280,9 @@ export function StaffUsersPage({ auth, mode }: { auth: AuthState; mode: 'staff' 
                 </tbody>
               </table>
             </div>
-          </Panel>
+          </Panel>}
 
-          <Panel>
+          {view === 'form' && <Panel>
             <div className="mb-5 flex items-center justify-between">
               <div>
                 <h2 className="text-xl font-black">{selectedStaffId ? 'تعديل موظف' : 'إضافة موظف'}</h2>
@@ -306,17 +325,17 @@ export function StaffUsersPage({ auth, mode }: { auth: AuthState; mode: 'staff' 
                 حفظ الموظف
               </button>
             </form>
-          </Panel>
+          </Panel>}
         </div>
       ) : (
-        <div className="grid gap-6 xl:grid-cols-[1fr_460px]">
-          <Panel>
+        <div className={view === 'form' ? 'mx-auto grid w-full max-w-3xl gap-6' : 'grid gap-6'}>
+          {view === 'list' && <Panel>
             <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-xl font-black">مستخدمي النظام</h2>
                 <p className="mt-1 text-sm text-slate-500">كل مستخدم مرتبط بموظف وصلاحيات مختصرة.</p>
               </div>
-              <button onClick={resetUser} className="btn-primary inline-flex items-center justify-center gap-2" disabled={!canManageUsers}>
+              <button onClick={() => openAddition('user')} className="btn-primary inline-flex items-center justify-center gap-2" disabled={!canManageUsers}>
                 <Plus className="h-4 w-4" />
                 مستخدم جديد
               </button>
@@ -327,7 +346,7 @@ export function StaffUsersPage({ auth, mode }: { auth: AuthState; mode: 'staff' 
             </form>
             <div className="grid gap-3">
               {users.map((user) => (
-                <button key={user.userId} onClick={() => editUser(user)} className="rounded-2xl border border-slate-100 bg-slate-50 p-4 text-right transition hover:border-sky-200 hover:bg-sky-50">
+                <button key={user.userId} onClick={() => openAddition('user', user.userId)} className="rounded-2xl border border-slate-100 bg-slate-50 p-4 text-right transition hover:border-sky-200 hover:bg-sky-50">
                   <div className="flex items-center justify-between gap-3">
                     <b>{user.displayName}</b>
                     <span className={`rounded-full px-3 py-1 text-xs font-bold ${user.isActive ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
@@ -339,13 +358,13 @@ export function StaffUsersPage({ auth, mode }: { auth: AuthState; mode: 'staff' 
                 </button>
               ))}
             </div>
-          </Panel>
+          </Panel>}
 
-          <Panel>
+          {view === 'form' && <Panel>
             <div className="mb-5 flex items-center justify-between">
               <div>
                 <h2 className="text-xl font-black">{userForm.userId ? 'تعديل مستخدم' : 'إضافة مستخدم'}</h2>
-                <p className="mt-1 text-sm text-slate-500">كلمة المرور الافتراضية للمستخدم الجديد 123456.</p>
+                <p className="mt-1 text-sm text-slate-500">كلمة مرور أولية مطلوبة للمستخدم الجديد (6 أحرف على الأقل)، ويفضل إلزامه بتغييرها عند أول دخول.</p>
               </div>
               <Shield className="text-sky-600" />
             </div>
@@ -415,7 +434,7 @@ export function StaffUsersPage({ auth, mode }: { auth: AuthState; mode: 'staff' 
                 حفظ المستخدم
               </button>
             </form>
-          </Panel>
+          </Panel>}
         </div>
       )}
     </div>

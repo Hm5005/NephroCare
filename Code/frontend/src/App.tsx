@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useState } from 'react'
 import { AppShell } from './layout/AppShell'
 import { canAccessPage, loadSavedAuth, startPageFor } from './lib/access'
 import { sessionExpiredEvent, tokenKey } from './lib/api'
+import { navigateEvent } from './lib/navigation'
 import { parseHash, routeToHash } from './lib/router'
 import type { Route } from './lib/router'
 import { LoginPage } from './pages/LoginPage'
@@ -25,6 +26,7 @@ const SessionFormPage = lazy(() => import('./pages/SessionsPages').then((m) => (
 const StaffUsersPage = lazy(() => import('./pages/StaffUsersPage').then((m) => ({ default: m.StaffUsersPage })))
 const StoresManagementPage = lazy(() => import('./pages/StoresPage').then((m) => ({ default: m.StoresManagementPage })))
 const PharmacyPage = lazy(() => import('./pages/PharmacyPage').then((m) => ({ default: m.PharmacyPage })))
+const AdditionsPage = lazy(() => import('./pages/AdditionsPage').then((m) => ({ default: m.AdditionsPage })))
 const MedicationBagsPage = lazy(() => import('./pages/MedicationBagsPage').then((m) => ({ default: m.MedicationBagsPage })))
 
 const routeOf = (page: Page, id: number | null = null, sessionId: number | null = null): Route => ({ page, id, sessionId })
@@ -71,6 +73,20 @@ function App() {
     setDepth(nextDepth)
   }
   const setPage = (page: Page) => navigate(routeOf(page))
+
+  // Screens open other screens (e.g. "edit" opens the additions tab) through this event.
+  useEffect(() => {
+    const onNavigate = (event: Event) => {
+      const next = (event as CustomEvent<Route>).detail
+      if (!next?.page) return
+      const nextDepth = depth + 1
+      window.history.pushState({ route: next, depth: nextDepth }, '', routeToHash(next))
+      setRoute(next)
+      setDepth(nextDepth)
+    }
+    window.addEventListener(navigateEvent, onNavigate)
+    return () => window.removeEventListener(navigateEvent, onNavigate)
+  }, [depth])
   const goBack = () => {
     if (depth > 0) {
       window.history.back()
@@ -148,6 +164,7 @@ function App() {
           {currentPage === 'stores' && <StoresManagementPage auth={auth} initialScreen={drilldown.storesScreen} />}
           {currentPage === 'pharmacy' && <PharmacyPage auth={auth} />}
           {currentPage === 'medbags' && <MedicationBagsPage auth={auth} />}
+          {currentPage === 'additions' && <AdditionsPage key={`${route.tab ?? ''}-${route.id ?? 'new'}`} auth={auth} tab={route.tab ?? null} editId={route.id} onTab={(tab) => navigate({ page: 'additions', id: null, sessionId: null, tab })} />}
         </Suspense>
       </AppShell>
     </div>

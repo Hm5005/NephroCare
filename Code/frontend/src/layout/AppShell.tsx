@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { Activity, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, Gauge, HeartPulse, KeyRound, LayoutDashboard, LogOut, Menu, MonitorCog, PackageSearch, Pill, Search, ShoppingBag, Shield, UserRound, UsersRound, X } from 'lucide-react'
+import { Activity, ArrowRight, CalendarClock, CheckCircle2, ChevronDown, ChevronLeft, ClipboardList, FlaskConical, Gauge, HeartPulse, KeyRound, LayoutDashboard, LogOut, Menu, MonitorCog, PackageSearch, Pill, PlusSquare, Search, ShoppingBag, Shield, UserRound, UsersRound, X } from 'lucide-react'
 import type { FormEvent, ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import { AlertsBell } from '../components/AlertsBell'
@@ -168,6 +168,7 @@ export function AppShell({
       items: [
         { id: 'staff', label: 'الموظفون', icon: UserRound, hint: 'بيانات العاملين والتصنيفات والوظائف' },
         { id: 'users', label: 'المستخدمون والصلاحيات', icon: Shield, hint: 'حسابات الدخول والأدوار والصلاحيات' },
+        { id: 'additions', label: 'الإضافات', icon: PlusSquare, hint: 'إضافة وتعديل: موظف، مستخدم، جهاز، صنف، مورد، موقع' },
         { id: 'operations', label: 'التشغيل الطبي والإداري', icon: ClipboardList, hint: 'أرشفة، عدوى، تقارير' },
       ],
     },
@@ -188,6 +189,7 @@ export function AppShell({
     stores: 'إدارة المخازن',
     pharmacy: 'الصيدلية',
     medbags: 'شنط الدواء الشهرية',
+    additions: 'الإضافات',
     machines: 'إدارة أجهزة الغسيل',
     dashboard: 'لوحة التحكم التنفيذية',
     doctor: 'شاشة الطبيب',
@@ -208,6 +210,7 @@ export function AppShell({
     stores: 'إدارة المخازن',
     pharmacy: 'الصيدلية',
     medbags: 'شنط الدواء',
+    additions: 'الإضافات',
     dashboard: 'لوحة التحكم',
     doctor: 'مساحة الطبيب',
     nursing: 'شاشة التمريض',
